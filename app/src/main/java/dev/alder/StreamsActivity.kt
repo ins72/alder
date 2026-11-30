@@ -582,7 +582,7 @@ internal open class SourceWords {
     open fun torrentsOnly(names: String) =
         "$names found only torrents. A TV plays torrents through a debrid service, such as Real-Debrid, connected in the add-on's settings."
     open fun linksOnly(names: String) = "$names only has links that open in a browser or on YouTube, which Alder can't play."
-    open fun unplayable(count: Int) = "$count ${if (count == 1) "source needs" else "sources need"} a video format this TV can't decode."
+    open fun unplayable(count: Int) = "$count ${if (count == 1) "source needs" else "sources need"} a video format this device can't decode."
     open fun none() = "Your add-ons have no sources for this title."
     open fun reason(e: Throwable) = failureReason(e)
 }

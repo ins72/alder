@@ -80,8 +80,11 @@ object MovieboxDirect {
         return out
     }
 
-    private fun movieboxSubjectId(context: Context, name: String, year: Int?, identity: ClientIdentity): String? {
+    // ── Search Moviebox by title → ALL subject IDs (one per language/dub family member) ──
+    private fun movieboxSubjectIds(context: Context, name: String, year: Int?, identity: ClientIdentity): List<String> {
         val wanted = compactTitle(name)
+        val out = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
         val queries = LinkedHashSet<String>()
         queries.add(name)
         queries.add(name.replace("\u2019".toRegex(), "'").replace("\u2018".toRegex(), "'"))
@@ -96,9 +99,10 @@ object MovieboxDirect {
                     ?: subject.optString("released", "").toIntOrNull()
                 if (compactTitle(sName) == wanted &&
                     (year == null || sYear == null || sYear == year)) {
-                    return subject.optString("subjectId", "")
+                    val id = subject.optString("subjectId", "")
                         ?: subject.optString("id", "")
                         ?: subject.optLong("id").let { if (it > 0) it.toString() else null }
+                    if (id != null && seen.add(id)) out.add(id)
                 }
             }
             // prefix match with year agreement
@@ -107,17 +111,17 @@ object MovieboxDirect {
                 val sYear = subject.optString("year", "").toIntOrNull()
                     ?: subject.optString("releaseInfo", "").toIntOrNull()
                     ?: subject.optString("released", "").toIntOrNull()
-                if (compactTitle(sName).startsWith(wanted) ||
-                    wanted.startsWith(compactTitle(sName))) {
-                    if (year == null || sYear == null || sYear == year) {
-                        return subject.optString("subjectId", "")
-                            ?: subject.optString("id", "")
-                            ?: subject.optLong("id").let { if (it > 0) it.toString() else null }
-                    }
+                if ((compactTitle(sName).startsWith(wanted) ||
+                    wanted.startsWith(compactTitle(sName))) &&
+                    (year == null || sYear == null || sYear == year)) {
+                    val id = subject.optString("subjectId", "")
+                        ?: subject.optString("id", "")
+                        ?: subject.optLong("id").let { if (it > 0) it.toString() else null }
+                    if (id != null && seen.add(id)) out.add(id)
                 }
             }
         }
-        return null
+        return out
     }
 
     // ── Crypto constants (ported from moviebox-tui crypto.rs) ─────────────────────
@@ -675,191 +679,129 @@ object MovieboxDirect {
 
         android.util.Log.i("AlderMovieboxDirect", "title=$title")
 
-        // Search Moviebox by title → subjectId
-        val subjectId = movieboxSubjectId(context, title, null, identity)
-        if (subjectId == null) {
+        // Search Moviebox by title → ALL subject IDs (one per language/dub family member)
+        val subjectIds = movieboxSubjectIds(context, title, null, identity)
+        if (subjectIds.isEmpty()) {
             android.util.Log.w("AlderMovieboxDirect", "moviebox subject not found for $title")
             return emptyList()
         }
+        android.util.Log.i("AlderMovieboxDirect", "subjectIds=$subjectIds")
 
-        android.util.Log.i("AlderMovieboxDirect", "subjectId=$subjectId")
+        // Play-info + resources + detectors for every family member (each language/dub)
+        for (subjectId in subjectIds) {
+            android.util.Log.i("AlderMovieboxDirect", "processing subjectId=$subjectId")
 
-        // Play-info streams (ported from moviebox_play_info_json_to_releases)
-        try {
-            val piUrl = playInfoUrl(subjectId, playInfoSe, playInfoEp)
-            val resp = requestWithSession(context, "GET", piUrl, null, identity)
-            val data = parseResponse(resp)
-            val streams = data.optJSONArray("streams")
-            if (streams != null) {
-                val titlePrefix = cleanMovieboxTitle(data.optString("title", "MovieBox Stream"))
-                val displayResolutions = data.optString("displayResolutions", "1080,720,480")
-                for (i in 0 until streams.length()) {
-                    val stream = streams.getJSONObject(i)
-                    val formatType = stream.optString("format", "MP4")
-                    val codec = codecOfJSONObject(stream) ?: formatType
-                    val sizeBytes = sizeOfJSONObject(stream)
-                    val signCookie = stream.optString("signCookie", "")
-                    val streamUrl = urlOfJSONObject(stream) ?: ""
+            // Play-info streams (ported from moviebox_play_info_json_to_releases)
+            try {
+                val piUrl = playInfoUrl(subjectId, playInfoSe, playInfoEp)
+                val resp = requestWithSession(context, "GET", piUrl, null, identity)
+                val data = parseResponse(resp)
+                val streams = data.optJSONArray("streams")
+                if (streams != null) {
+                    val titlePrefix = cleanMovieboxTitle(data.optString("title", "MovieBox Stream"))
+                    val displayResolutions = data.optString("displayResolutions", "1080,720,480")
+                    for (i in 0 until streams.length()) {
+                        val stream = streams.getJSONObject(i)
+                        val formatType = stream.optString("format", "MP4")
+                        val codec = codecOfJSONObject(stream) ?: formatType
+                        val sizeBytes = sizeOfJSONObject(stream)
+                        val signCookie = stream.optString("signCookie", "")
+                        val streamUrl = urlOfJSONObject(stream) ?: ""
 
-                    // Per-stream resolutions first, then displayResolutions (like adapt.rs)
-                    val resolutionsStr = stream.optString("resolutions", "")
-                        .takeIf { it.isNotEmpty() }
-                        ?: displayResolutions
+                        // Per-stream resolutions first, then displayResolutions (like adapt.rs)
+                        val resolutionsStr = stream.optString("resolutions", "")
+                            .takeIf { it.isNotEmpty() }
+                            ?: displayResolutions
 
-                    val manifestUrl = resolveDashManifestFromPolicy(signCookie)?.takeIf { !isDeprecationNoticeUrl(it) }
-                        ?: if (streamUrl.startsWith("http") && !isDeprecationNoticeUrl(streamUrl)) streamUrl else null
-                    if (manifestUrl == null) continue
-                    if (seenUrls.contains(manifestUrl)) continue
-                    seenUrls.add(manifestUrl)
+                        val manifestUrl = resolveDashManifestFromPolicy(signCookie)?.takeIf { !isDeprecationNoticeUrl(it) }
+                            ?: if (streamUrl.startsWith("http") && !isDeprecationNoticeUrl(streamUrl)) streamUrl else null
+                        if (manifestUrl == null) continue
+                        if (seenUrls.contains(manifestUrl)) continue
+                        seenUrls.add(manifestUrl)
 
-                    val headers = mutableMapOf(
-                        "Referer" to STREAM_REFERER,
-                        "User-Agent" to identity.userAgent
-                    )
-                    if (signCookie.isNotEmpty()) {
-                        val cleanCookie = signCookie.trimEnd(';').split(";")
+                        val headers = mutableMapOf(
+                            "Referer" to STREAM_REFERER,
+                            "User-Agent" to identity.userAgent
+                        )
+                        if (signCookie.isNotEmpty()) {
+                            val cleanCookie = signCookie.trimEnd(';').split(";")
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .joinToString("; ")
+                            headers["Cookie"] = cleanCookie
+                        }
+
+                        val resolutions = resolutionsStr.split(",")
                             .map { it.trim() }
                             .filter { it.isNotEmpty() }
-                            .joinToString("; ")
-                        headers["Cookie"] = cleanCookie
-                    }
+                            .mapNotNull { it.toIntOrNull() }
+                            .sortedDescending()
+                            .distinct()
+                        val resList = if (resolutions.isEmpty()) listOf(1080) else resolutions
+                        val highestRes = resList.firstOrNull() ?: 1080
 
-                    val resolutions = resolutionsStr.split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .mapNotNull { it.toIntOrNull() }
-                        .sortedDescending()
-                        .distinct()
-                    val resList = if (resolutions.isEmpty()) listOf(1080) else resolutions
-                    val highestRes = resList.firstOrNull() ?: 1080
-
-                    for (res in resList) {
-                        val resLabel = "${res}p"
-                        val lang = languageOfJSONObject(stream)
-                        val langName = lang?.let { Languages.name(it) } ?: ""
-                        val filename = if (playInfoSe > 0 && playInfoEp > 0) {
-                            "$titlePrefix S${String.format("%02d", playInfoSe)}E${String.format("%02d", playInfoEp)} $resLabel $codec"
-                        } else {
-                            "$titlePrefix $resLabel $codec"
-                        }
-                        val scaledSize = sizeBytes?.let { total ->
-                            if (res >= highestRes || highestRes <= 0.0) total
-                            else {
-                                val scale = Math.pow(res.toDouble() / highestRes.toDouble(), 1.6)
-                                (total.toDouble() * scale.coerceIn(0.15, 1.0)).toLong()
+                        for (res in resList) {
+                            val resLabel = "${res}p"
+                            val lang = languageOfJSONObject(stream)
+                            val langName = lang?.let { Languages.name(it) } ?: ""
+                            val filename = if (playInfoSe > 0 && playInfoEp > 0) {
+                                "$titlePrefix S${String.format("%02d", playInfoSe)}E${String.format("%02d", playInfoEp)} $resLabel $codec"
+                            } else {
+                                "$titlePrefix $resLabel $codec"
                             }
+                            val scaledSize = sizeBytes?.let { total ->
+                                if (res >= highestRes || highestRes <= 0.0) total
+                                else {
+                                    val scale = Math.pow(res.toDouble() / highestRes.toDouble(), 1.6)
+                                    (total.toDouble() * scale.coerceIn(0.15, 1.0)).toLong()
+                                }
+                            }
+                            out.add(Stream(
+                                internalSourceName(context),
+                                "$titlePrefix · ${if (langName.isNotEmpty()) langName + " · " else ""}$resLabel · $codec · Direct",
+                                manifestUrl,
+                                headers,
+                                scaledSize ?: 0L,
+                                filename,
+                                "MBDUB_$subjectId",
+                                null,
+                                if (lang != null) setOf(lang) else emptySet()
+                            ))
                         }
-                        out.add(Stream(
-                            "moviebox-direct",
-                            "$titlePrefix · ${if (langName.isNotEmpty()) langName + " · " else ""}$resLabel · $codec · Direct",
-                            manifestUrl,
-                            headers,
-                            scaledSize ?: 0L,
-                            filename,
-                            "MBDUB_$subjectId",
-                            null,
-                            if (lang != null) setOf(lang) else emptySet()
-                        ))
                     }
                 }
+                android.util.Log.i("AlderMovieboxDirect", "play-info streams for $subjectId: ${out.size}")
+            } catch (e: Exception) {
+                android.util.Log.w("AlderMovieboxDirect", "play-info failed for $subjectId: ${e.message}")
             }
-            android.util.Log.i("AlderMovieboxDirect", "play-info streams: ${out.size}")
-        } catch (e: Exception) {
-            android.util.Log.w("AlderMovieboxDirect", "play-info failed: ${e.message}")
-        }
 
-        // Resource listing streams (ported from moviebox_resource_json_to_releases)
-        try {
-            val resUrl = resourcesUrl(subjectId, playInfoSe, playInfoEp)
-            val resp = requestWithSession(context, "GET", resUrl, null, identity)
-            val data = parseResponse(resp)
-            val list = data.optJSONArray("list")
-            if (list != null) {
-                for (i in 0 until list.length()) {
-                    val item = list.getJSONObject(i)
-                    val releaseItem = resourceItemToRelease(item) ?: continue
-                    val url = urlOfJSONObject(releaseItem) ?: continue
-                    if (seenUrls.contains(url)) continue
-                    seenUrls.add(url)
-                    val filename = releaseItem.optString("fileName", releaseItem.optString("title", "Unknown Release"))
-                    val height = heightOfJSONObject(releaseItem)
-                    val codec = codecOfJSONObject(releaseItem)
-                    val lang = languageOfJSONObject(releaseItem)
-                    val sizeBytes = sizeOfJSONObject(releaseItem)
-                    val se = item.optInt("se", 0)
-                    val ep = item.optInt("ep", 0)
-                    val descriptionParts = mutableListOf<String>()
-                    if (height != null) descriptionParts.add("${height}p")
-                    if (codec != null) descriptionParts.add(codec)
-                    if (lang != null) descriptionParts.add(lang)
-                    out.add(Stream(
-                        "moviebox-direct",
-                        "$title · ${descriptionParts.joinToString(" · ")} · Direct",
-                        url,
-                        mapOf("User-Agent" to identity.userAgent),
-                        sizeBytes ?: 0L,
-                        filename,
-                        "MBDUB_$subjectId",
-                        null,
-                        if (lang != null) setOf(lang) else emptySet()
-                    ))
-                }
-            }
-        } catch (e: Exception) {
-            android.util.Log.w("AlderMovieboxDirect", "resources failed: ${e.message}")
-        }
-
-        // ResourceDetectors from details API (ported from moviebox_detector_json_to_releases)
-        try {
-            val detailsResp = requestWithSession(context, "GET", detailsUrl(subjectId), null, identity)
-            val detailsData = parseResponse(detailsResp)
-            val detectors = detailsData.optJSONArray("resourceDetectors")
-            if (detectors != null) {
-                val detailsTitle = detailsData.optString("title", title)
-                for (i in 0 until detectors.length()) {
-                    val detector = detectors.getJSONObject(i)
-                    val downloadUrl = detector.optString("downloadUrl", "")
-                    val resolutionList = detector.optJSONArray("resolutionList")
-                    val resourceLink = detector.optString("resourceLink", "")
-                    val items = mutableListOf<org.json.JSONObject>()
-                    if (resolutionList != null) {
-                        for (j in 0 until resolutionList.length()) items.add(resolutionList.getJSONObject(j))
-                    } else if (downloadUrl.isNotEmpty()) {
-                        val item = org.json.JSONObject().apply {
-                            put("title", detailsTitle)
-                            put("resourceLink", downloadUrl)
-                            put("se", playInfoSe)
-                            put("ep", playInfoEp)
-                            for (from in listOf("firstSize", "codecName", "resourceId", "uploadBy")) {
-                                val v = detector.opt(from)
-                                if (v != null) put(from, v)
-                            }
-                            val res = resolutionFromSourceLink(resourceLink)
-                            if (res != null) put("resolution", res)
-                        }
-                        items.add(item)
-                    }
-                    for (item in items) {
-                        val url = urlOfJSONObject(item) ?: continue
-                        if (isDeprecationNoticeUrl(url)) continue
+            // Resource listing streams (ported from moviebox_resource_json_to_releases)
+            try {
+                val resUrl = resourcesUrl(subjectId, playInfoSe, playInfoEp)
+                val resp = requestWithSession(context, "GET", resUrl, null, identity)
+                val data = parseResponse(resp)
+                val list = data.optJSONArray("list")
+                if (list != null) {
+                    for (i in 0 until list.length()) {
+                        val item = list.getJSONObject(i)
+                        val releaseItem = resourceItemToRelease(item) ?: continue
+                        val url = urlOfJSONObject(releaseItem) ?: continue
                         if (seenUrls.contains(url)) continue
                         seenUrls.add(url)
-                        val season = item.optInt("se", 0)
+                        val filename = releaseItem.optString("fileName", releaseItem.optString("title", "Unknown Release"))
+                        val height = heightOfJSONObject(releaseItem)
+                        val codec = codecOfJSONObject(releaseItem)
+                        val lang = languageOfJSONObject(releaseItem)
+                        val sizeBytes = sizeOfJSONObject(releaseItem)
+                        val se = item.optInt("se", 0)
                         val ep = item.optInt("ep", 0)
-                        if (playInfoSe > 0 && season != playInfoSe) continue
-                        if (playInfoEp > 0 && ep != playInfoEp) continue
-                        val filename = item.optString("fileName", item.optString("title", detailsTitle))
-                        val height = heightOfJSONObject(item)
-                        val codec = codecOfJSONObject(item)
-                        val lang = languageOfJSONObject(item)
-                        val sizeBytes = sizeOfJSONObject(item)
                         val descriptionParts = mutableListOf<String>()
                         if (height != null) descriptionParts.add("${height}p")
                         if (codec != null) descriptionParts.add(codec)
-                        if (lang != null) descriptionParts.add(Languages.name(lang))
+                        if (lang != null) descriptionParts.add(lang)
                         out.add(Stream(
-                            "moviebox-direct",
-                            "$detailsTitle · ${descriptionParts.joinToString(" · ")} · Direct·Detector",
+                            internalSourceName(context),
+                            "$title · ${descriptionParts.joinToString(" · ")} · Direct",
                             url,
                             mapOf("User-Agent" to identity.userAgent),
                             sizeBytes ?: 0L,
@@ -870,9 +812,75 @@ object MovieboxDirect {
                         ))
                     }
                 }
+            } catch (e: Exception) {
+                android.util.Log.w("AlderMovieboxDirect", "resources failed for $subjectId: ${e.message}")
             }
-        } catch (e: Exception) {
-            android.util.Log.w("AlderMovieboxDirect", "detectors failed: ${e.message}")
+
+            // ResourceDetectors from details API (ported from moviebox_detector_json_to_releases)
+            try {
+                val detailsResp = requestWithSession(context, "GET", detailsUrl(subjectId), null, identity)
+                val detailsData = parseResponse(detailsResp)
+                val detectors = detailsData.optJSONArray("resourceDetectors")
+                if (detectors != null) {
+                    val detailsTitle = detailsData.optString("title", title)
+                    for (i in 0 until detectors.length()) {
+                        val detector = detectors.getJSONObject(i)
+                        val downloadUrl = detector.optString("downloadUrl", "")
+                        val resolutionList = detector.optJSONArray("resolutionList")
+                        val resourceLink = detector.optString("resourceLink", "")
+                        val items = mutableListOf<org.json.JSONObject>()
+                        if (resolutionList != null) {
+                            for (j in 0 until resolutionList.length()) items.add(resolutionList.getJSONObject(j))
+                        } else if (downloadUrl.isNotEmpty()) {
+                            val item = org.json.JSONObject().apply {
+                                put("title", detailsTitle)
+                                put("resourceLink", downloadUrl)
+                                put("se", playInfoSe)
+                                put("ep", playInfoEp)
+                                for (from in listOf("firstSize", "codecName", "resourceId", "uploadBy")) {
+                                    val v = detector.opt(from)
+                                    if (v != null) put(from, v)
+                                }
+                                val res = resolutionFromSourceLink(resourceLink)
+                                if (res != null) put("resolution", res)
+                            }
+                            items.add(item)
+                        }
+                        for (item in items) {
+                            val url = urlOfJSONObject(item) ?: continue
+                            if (isDeprecationNoticeUrl(url)) continue
+                            if (seenUrls.contains(url)) continue
+                            seenUrls.add(url)
+                            val season = item.optInt("se", 0)
+                            val ep = item.optInt("ep", 0)
+                            if (playInfoSe > 0 && season != playInfoSe) continue
+                            if (playInfoEp > 0 && ep != playInfoEp) continue
+                            val filename = item.optString("fileName", item.optString("title", detailsTitle))
+                            val height = heightOfJSONObject(item)
+                            val codec = codecOfJSONObject(item)
+                            val lang = languageOfJSONObject(item)
+                            val sizeBytes = sizeOfJSONObject(item)
+                            val descriptionParts = mutableListOf<String>()
+                            if (height != null) descriptionParts.add("${height}p")
+                            if (codec != null) descriptionParts.add(codec)
+                            if (lang != null) descriptionParts.add(Languages.name(lang))
+                            out.add(Stream(
+                                internalSourceName(context),
+                                "$detailsTitle · ${descriptionParts.joinToString(" · ")} · Direct·Detector",
+                                url,
+                                mapOf("User-Agent" to identity.userAgent),
+                                sizeBytes ?: 0L,
+                                filename,
+                                "MBDUB_$subjectId",
+                                null,
+                                if (lang != null) setOf(lang) else emptySet()
+                            ))
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                android.util.Log.w("AlderMovieboxDirect", "detectors failed for $subjectId: ${e.message}")
+            }
         }
 
         android.util.Log.i("AlderMovieboxDirect", "total streams: ${out.size}")
@@ -898,8 +906,8 @@ object MovieboxDirect {
             return emptyList()
         }
 
-        // Search Moviebox by title → subjectId
-        val subjectId = movieboxSubjectId(context, title, null, identity)
+        // Search Moviebox by title → subjectId (use first family member for subtitles)
+        val subjectId = movieboxSubjectIds(context, title, null, identity).firstOrNull()
         if (subjectId == null) {
             android.util.Log.w("AlderMovieboxDirect", "moviebox subject not found for $title (subtitles)")
             return emptyList()

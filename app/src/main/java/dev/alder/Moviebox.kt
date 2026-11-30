@@ -661,7 +661,8 @@ object Moviebox {
                     "$source · Original · ${s.height}p$codecPart"
                 else
                     "$source · ${v.label} · Dub · ${s.height}p$codecPart"
-                out.add(Stream(source, description, s.url, emptyMap(), 0L, null, v.id))
+                out.add(Stream(source, description, s.url, emptyMap(), 0L, null, v.id,
+                    null, if (v.original) emptySet() else (Languages.code(v.label)?.let { setOf(it) } ?: emptySet())))
             }
         }
         return Addon.Streams(out.take(MAX_STREAMS), 0, 0)

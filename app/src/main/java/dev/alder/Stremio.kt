@@ -22,10 +22,10 @@ internal fun JSONObject.optText(key: String): String? {
  * so run them off the main thread.
  */
 object Stremio {
-    private const val API = "http://192.168.1.100:8080/api/"
-    private const val LINK = "http://192.168.1.100:8080/api/v2/"
-    private const val AUTH = "http://192.168.1.100:8080/auth/session"
-    private const val CONFIG = "http://192.168.1.100:8080/config"
+    private const val API = "https://moviebox.mewayz.com/api/"
+    private const val LINK = "https://moviebox.mewayz.com/api/v2/"
+    private const val AUTH = "https://moviebox.mewayz.com/auth/session"
+    private const val CONFIG = "https://moviebox.mewayz.com/config"
 
     class Link(val code: String, val url: String)
     class ApiException(val code: Int, message: String) : IOException(message)

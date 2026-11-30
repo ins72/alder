@@ -1255,7 +1255,7 @@ class SettingsActivity : Screen() {
     private companion object {
         const val UNLOCK_TO_CLEAR = 7
         /** The languages Alder has words for, besides English; res/xml/locales_config.xml lists the same. */
-        val APP_LANGUAGES = listOf("en", "es", "pt-BR", "fr", "de", "it", "hi", "ar", "nl", "th", "tr")
+        val APP_LANGUAGES = listOf("en", "ar", "bg", "bn", "ca", "cs", "da", "de", "el", "es", "et", "fa", "fi", "fr", "gu", "he", "hi", "hr", "hu", "id", "is", "it", "ja", "kn", "ko", "lt", "lv", "ml", "mr", "nl", "no", "pa", "pl", "pt-BR", "ro", "ru", "sk", "sl", "sv", "ta", "te", "th", "tr", "uk", "vi", "zu")
         val PRESETS = listOf(
             R.string.preset_addon_order to mapOf("release" to "", "hdrPref" to "", "maxHeight" to 0, "maxSizeGb" to 0),
             R.string.preset_best_picture to mapOf("release" to "remux", "hdrPref" to "dv", "maxHeight" to 0, "maxSizeGb" to 0),

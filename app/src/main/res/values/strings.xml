@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Watched</string>
     <string name="card_progress">%1$d%% watched</string>
-    <string name="app_name" translatable="false">Alder</string>
+    <string name="app_name" translatable="false">Moviefy</string>
 
     <!-- Shared -->
     <string name="action_ok">OK</string>
@@ -56,7 +56,7 @@
     <string name="tab_movies">Movies</string>
     <string name="tab_live">Live</string>
     <string name="tab_anime">Anime</string>
-    <string name="tab_my_list">My Alder</string>
+    <string name="tab_my_list">My Moviefy</string>
     <string name="nav_profile">Profile</string>
     <string name="nav_search">Search</string>
     <string name="menu_switch_profile">Switch profile</string>
@@ -84,13 +84,13 @@
     <string name="list_sort_name">A–Z</string>
     <string name="list_sort_unwatched">Unwatched first</string>
     <string name="list_empty">Titles you save with + appear here</string>
-    <string name="list_empty_movies">No movies in My Alder</string>
-    <string name="list_empty_shows">No shows in My Alder</string>
-    <string name="list_empty_unwatched">No unwatched titles in My Alder</string>
+    <string name="list_empty_movies">No movies in My Moviefy</string>
+    <string name="list_empty_shows">No shows in My Moviefy</string>
+    <string name="list_empty_unwatched">No unwatched titles in My Moviefy</string>
     <string name="list_clear_filters">Clear filters</string>
-    <string name="action_remove_from_list">Remove from My Alder</string>
+    <string name="action_remove_from_list">Remove from My Moviefy</string>
     <string name="action_mark_watched">Mark as watched</string>
-    <string name="list_update_failed">Couldn\'t update My Alder</string>
+    <string name="list_update_failed">Couldn\'t update My Moviefy</string>
     <string name="check_connection">Check the connection and try again.</string>
     <string name="action_choose_source">Choose a source</string>
     <string name="action_remove_from_continue">Remove from Continue Watching</string>
@@ -109,7 +109,7 @@
     <string name="action_more_info">More information</string>
     <string name="action_start_over">Start over</string>
     <string name="action_trailer">Trailer</string>
-    <string name="action_add_to_list">Add to My Alder</string>
+    <string name="action_add_to_list">Add to My Moviefy</string>
     <string name="season_specials">Specials</string>
     <string name="season_number">Season %1$d</string>
     <string name="episode_number">Episode %1$d</string>
@@ -218,14 +218,14 @@
     <string name="group_language">Language</string>
     <string name="group_storage">Storage</string>
     <string name="group_about">About</string>
-    <string name="hint_streams">Choose how Alder finds and starts a source.</string>
+    <string name="hint_streams">Choose how Moviefy finds and starts a source.</string>
     <string name="hint_picture">Choose the picture and sound this device can play.</string>
     <string name="hint_subtitles">Set how subtitles start and appear.</string>
     <string name="hint_addons">Manage the add-ons connected to this profile.</string>
     <string name="hint_profile">Profile choices stay with the person watching.</string>
-    <string name="hint_language">Choose the language Alder shows.</string>
+    <string name="hint_language">Choose the language Moviefy shows.</string>
     <string name="hint_storage">Storage on this device only.</string>
-    <string name="hint_about">About Alder.</string>
+    <string name="hint_about">About Moviefy.</string>
     <string name="play_press">When I press Play</string>
     <string name="play_press_hint">What Play and Resume do. Holding OK always shows every source.</string>
     <string name="play_best_source">Best source</string>
@@ -252,15 +252,15 @@
     <string name="frame_rate">Match frame rate</string>
     <string name="frame_rate_hint">The screen switches to the film\'s rate so pans don\'t judder.</string>
     <string name="audio_output">Audio output</string>
-    <string name="audio_output_hint">Auto sends supported formats to your audio device. PCM decodes the sound in Alder.</string>
+    <string name="audio_output_hint">Auto sends supported formats to your audio device. PCM decodes the sound in Moviefy.</string>
     <string name="ui_size">Text and poster size</string>
     <string name="ui_size_hint">Makes text, posters and buttons bigger on every screen.</string>
     <string name="ui_size_normal">Normal</string>
     <string name="video_player">Video player</string>
-    <string name="video_player_hint">Choose the app that plays your videos. With another app, Alder still picks the source and saves where you stop.</string>
-    <string name="video_player_alder">Alder</string>
+    <string name="video_player_hint">Choose the app that plays your videos. With another app, Moviefy still picks the source and saves where you stop.</string>
+    <string name="video_player_alder">Moviefy</string>
     <string name="player_other_app">Plays in another app. Press Back there to return.</string>
-    <string name="player_no_other_app">No other video player is on this device. Alder plays the video.</string>
+    <string name="player_no_other_app">No other video player is on this device. Moviefy plays the video.</string>
     <string name="clear_dialogue_setting_hint">Lifts voices above music and loud effects when using the device\'s speakers.</string>
     <string name="dubbed">Dubbed releases</string>
     <string name="dubbed_hint">Original first puts dubbed releases last; My language first uses this profile\'s audio language.</string>
@@ -289,7 +289,7 @@
     <string name="load_failed">Couldn\'t load</string>
     <string name="more_filters">More filters</string>
     <string name="more_filters_hint">Release groups, codecs and more are set in your streaming add-on.</string>
-    <string name="more_filters_desc">Release groups, codecs, languages and more are set in your streaming add-on in Stremio or at web.stremio.com. Alder follows its order.</string>
+    <string name="more_filters_desc">Release groups, codecs, languages and more are set in your streaming add-on in Stremio or at web.stremio.com. Moviefy follows its order.</string>
     <string name="audio_language">Audio language</string>
     <string name="audio_language_hint">The dub to start with when a file has several. Changeable while watching.</string>
     <string name="subtitle_language">Subtitle language</string>
@@ -325,14 +325,14 @@
     <string name="ratings_source_hint">Choose the ratings on title pages and Home. Letterboxd is for films only and needs an MDBList key. Shows always use IMDb.</string>
     <string name="ratings_both">Both</string>
     <string name="mdblist_key">MDBList key</string>
-    <string name="mdblist_key_hint">Your free API key from mdblist.com/preferences. Alder uses it only to get Letterboxd ratings.</string>
+    <string name="mdblist_key_hint">Your free API key from mdblist.com/preferences. Moviefy uses it only to get Letterboxd ratings.</string>
     <string name="key_not_set">Not set</string>
     <string name="key_set">Set</string>
-    <string name="phone_entry_scan">Scan with a phone on the same Wi-Fi as this TV, then paste the key there.</string>
+    <string name="phone_entry_scan">Scan with a phone on the same Wi-Fi as this device, then paste the key there.</string>
     <string name="phone_entry_type">Type it instead</string>
     <string name="phone_page_label">Paste the key</string>
-    <string name="phone_page_send">Send to TV</string>
-    <string name="phone_page_saved">Saved on the TV. You can close this page.</string>
+    <string name="phone_page_send">Send to device</string>
+    <string name="phone_page_saved">Saved on the device. You can close this page.</string>
     <string name="app_language">App language</string>
     <string name="app_language_hint">Menus, buttons and settings show in this language. Titles and descriptions come from your add-ons.</string>
     <string name="tv_language">Device language</string>
@@ -343,13 +343,13 @@
     <string name="clear_storage_desc">This removes saved profiles, settings and cached data from this device. It does not cancel your Stremio account.</string>
     <string name="action_clear">Clear</string>
     <string name="version">Version %1$s</string>
-    <string name="about_hint">Alder is a quiet interface for your Stremio account.</string>
+    <string name="about_hint">Moviefy is a quiet interface for your Stremio account.</string>
     <string name="about_desc">A quiet interface for your Stremio account.</string>
     <string name="whats_new_hint">The changes in the version on this device.</string>
     <string name="report_send">Send report</string>
     <string name="report_no">No</string>
-    <string name="report_send_hint">Sends the last crash, recent error types and retry results, the Alder version, and the device model. It has no account details.</string>
-    <string name="report_crashed_title">Alder stopped last time</string>
+    <string name="report_send_hint">Sends the last crash, recent error types and retry results, the Moviefy version, and the device model. It has no account details.</string>
+    <string name="report_crashed_title">Moviefy stopped last time</string>
     <string name="report_crashed_desc">Send a report to help fix it? It includes the crash, recent error types and retry results, and the device model.</string>
     <string name="report_sent_title">Report sent</string>
     <string name="report_sent_desc">Thank you. It helps fix the problem.</string>
@@ -413,10 +413,10 @@
     <string name="streams_tag_hard_subs">Hard subs</string>
     <string name="no_sources_failed">Couldn\'t get sources from %1$s. Try again, or check the add-on in Stremio.</string>
     <string name="no_sources_torrents">%1$s found only torrents. Torrents play through a debrid service, such as Real-Debrid, connected in the add-on\'s settings.</string>
-    <string name="no_sources_links">%1$s only has links that open in a browser or on YouTube, which Alder can\'t play.</string>
+    <string name="no_sources_links">%1$s only has links that open in a browser or on YouTube, which Moviefy can\'t play.</string>
     <plurals name="no_sources_unplayable">
-        <item quantity="one">%1$d source needs a video format this TV can\'t decode.</item>
-        <item quantity="other">%1$d sources need a video format this TV can\'t decode.</item>
+        <item quantity="one">%1$d source needs a video format this device can\'t decode.</item>
+        <item quantity="other">%1$d sources need a video format this device can\'t decode.</item>
     </plurals>
     <string name="no_sources_none">Your add-ons have no sources for this title.</string>
     <string name="failure_refused">key or sign-in refused</string>
@@ -502,10 +502,10 @@
     <string name="profiles_pin_wrong">Incorrect PIN. Try again.</string>
     <string name="profiles_pin_keys">▲ ▼ change a digit    ◀ ▶ move    OK to confirm</string>
     <string name="profiles_remove_title">Remove %1$s?</string>
-    <string name="profiles_remove_desc">This signs %1$s out on this TV. Their Stremio account, history and addons stay as they are.</string>
+    <string name="profiles_remove_desc">This signs %1$s out on this device. Their Stremio account, history and addons stay as they are.</string>
     <string name="profiles_continue">Continue    →</string>
     <string name="profiles_name_to_continue">Enter a name to continue.</string>
-    <string name="profiles_welcome">Welcome to Alder</string>
+    <string name="profiles_welcome">Welcome to Moviefy</string>
     <string name="profiles_new">New profile</string>
     <string name="profiles_name_colour">Give this profile a name and colour.</string>
     <string name="profiles_portrait_colour">Portrait colour</string>
@@ -513,11 +513,11 @@
     <string name="profiles_getting_code">Getting a sign-in code…</string>
     <string name="profiles_back">← Back</string>
     <string name="profiles_connect">Connect Stremio</string>
-    <string name="profiles_signed_out">Stremio signed %1$s out of this TV. Scan with %1$s\'s phone to connect again. %1$s\'s settings and PIN stay.</string>
-    <string name="profiles_scan">Scan with %1$s\'s phone. Stremio opens and asks to sign in this TV.</string>
+    <string name="profiles_signed_out">Stremio signed %1$s out of this device. Scan with %1$s\'s phone to connect again. %1$s\'s settings and PIN stay.</string>
+    <string name="profiles_scan">Scan with %1$s\'s phone. Stremio opens and asks to sign in this device.</string>
     <string name="profiles_or_go_to">Or go to %1$s and enter</string>
-    <string name="profiles_sharing_phone">Sharing a phone? Approve each person\'s code on their own phone or in a private browser window. Signing out of Stremio there can sign this TV out too.</string>
-    <string name="profiles_new_to_stremio">New to Stremio? Make an account and add your add-ons in the Stremio app or at web.stremio.com. Alder brings them to the TV.</string>
+    <string name="profiles_sharing_phone">Sharing a phone? Approve each person\'s code on their own phone or in a private browser window. Signing out of Stremio there can sign this device out too.</string>
+    <string name="profiles_new_to_stremio">New to Stremio? Make an account and add your add-ons in the Stremio app or at web.stremio.com. Moviefy brings them to your device.</string>
     <string name="profiles_step">step %1$d of %2$d</string>
     <string name="profiles_step_sign_in">sign in again</string>
     <string name="profiles_step_new">New profile · %1$s</string>
@@ -527,14 +527,14 @@
     <string name="profiles_same_account">This is %1$s\'s Stremio account</string>
     <string name="profiles_other_account">Use another account</string>
     <string name="profiles_continue_anyway">Continue anyway</string>
-    <string name="profiles_same_account_desc">Approve the code with %1$s\'s own account: on %1$s\'s phone, or in a private browser window. Signing out of Stremio on the phone can sign %2$s out of this TV.</string>
-    <string name="profiles_continue_to_alder">Continue to Alder</string>
+    <string name="profiles_same_account_desc">Approve the code with %1$s\'s own account: on %1$s\'s phone, or in a private browser window. Signing out of Stremio on the phone can sign %2$s out of this device.</string>
+    <string name="profiles_continue_to_alder">Continue to Moviefy</string>
     <string name="profiles_recommendations">Recommendations for %1$s</string>
     <string name="profiles_watchly_steps">"1.  Scan with %1$s's phone to open Watchly\n2.  Connect %1$s's Stremio account there\n3.  Install it to %1$s's Stremio account\n\n%1$s's own \"Top Picks\" then show up on Home. You can finish this later."</string>
     <string name="profiles_all_set">You\'re all set</string>
     <string name="profiles_ready">%1$s\'s profile is ready. You can add more add-ons later in Settings.</string>
     <string name="display_resolution">Display resolution</string>
-    <string name="display_resolution_hint">Choose the TV resolution Alder uses to pick a source. Use 4K if your box reports 1080p but outputs 4K.</string>
+    <string name="display_resolution_hint">Choose the device resolution Moviefy uses to pick a source. Use 4K if your box reports 1080p but outputs 4K.</string>
     <string name="error_sign_in">sign in to Stremio again</string>
     <string name="error_response">invalid response</string>
     <string name="error_missing">no longer available</string>
@@ -563,7 +563,7 @@
     <string name="filmography_empty">No other titles found in your catalogs.</string>
     <string name="trailer_no_app">No app on this device can play the trailer. Install YouTube to watch it.</string>
     <string name="catalog_incomplete">Some catalogs couldn\'t load</string>
-    <string name="progress_saved_on_tv">Progress saved on this device. Alder will try to sync it again.</string>
+    <string name="progress_saved_on_tv">Progress saved on this device. Moviefy will try to sync it again.</string>
     <string name="library_load_failed">Couldn\'t load your Stremio library</string>
     <string name="profiles_open_link">Open sign-in page</string>
     <string name="profiles_email">Email</string>

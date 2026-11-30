@@ -89,6 +89,25 @@ class ProfilesActivity : Screen() {
         }
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent ?: Intent())
+        val prefs = getSharedPreferences("pip_resume", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("active", false)) {
+            prefs.edit().putBoolean("active", false).apply()
+            val playerIntent = Intent(this, PlayerActivity::class.java).apply {
+                putExtra("type", prefs.getString("type", "movie"))
+                putExtra("id", prefs.getString("metaId", ""))
+                putExtra("videoId", prefs.getString("videoId", ""))
+                putExtra("name", prefs.getString("name", ""))
+                putExtra("picked", true)
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            startActivity(playerIntent)
+            finish()
+        }
+    }
+
     /** Choose the first screen from the (already synced) local profile list. Runs on the main thread. */
     private fun routeProfiles(pick: Boolean) {
         // "Add member" from the household hub: go straight to naming the new profile, then sign in / register.

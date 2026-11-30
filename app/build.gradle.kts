@@ -12,13 +12,13 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.alder"
-        minSdk = 23
+        applicationId = "com.moviefy.app"
+        minSdk = 24
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.3.1"
-        // TVs are ARM; the x86 builds of ffmpeg's native code would only add size.
-        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+        versionCode = 20504
+        versionName = "1.0.1"
+        // TVs are ARM; x86 builds of ffmpeg's native code would only add size.
+        ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64") }
     }
 
     // Release key lives outside the repo; keystore.properties (git-ignored) points at it. Without that file
@@ -45,6 +45,11 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            packagingOptions {
+                jniLibs {
+                    useLegacyPackaging = false
+                }
+            }
             // -PdebugKey: an optimised build that installs over a debug one on a test TV (same key, data kept).
             signingConfig = signingConfigs.findByName("release")?.takeUnless { project.hasProperty("debugKey") }
                 ?: signingConfigs.getByName("debug").also {
