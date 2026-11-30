@@ -22,12 +22,9 @@ internal fun readyStreams(answers: Array<List<Stream>?>, allowGaps: Boolean): Li
     (if (allowGaps) answers.asList() else answers.takeWhile { it != null }).flatMap { it.orEmpty() }
 
 class StreamsActivity : Screen() {
-    override val staysUprightOnPhone: Boolean get() = false
-
     private val pick by lazy { intent.getBooleanExtra("pick", false) || Settings.alwaysList(this) }
 
     private lateinit var art: ImageView
-    private val upright by lazy { Handheld.narrow(this) }
     private lateinit var addonText: android.widget.TextView
     private val asAddonWrites by lazy { Settings.addonText(this) }
     override val backdrop get() = art
@@ -35,12 +32,29 @@ class StreamsActivity : Screen() {
     private lateinit var languageStrip: HorizontalScrollView
     private var audio: String? = null
     private var audioOpened = false // the first list opens on the profile's language (Dubbed releases: My language first)
+    private var stopped = false
+
+    override fun onStart() {
+        super.onStart()
+        stopped = false
+    }
+
+    override fun onStop() {
+        stopped = true
+        super.onStop()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val key = authKey ?: return finish()
         val type = intent.getStringExtra("type") ?: "movie"
         val videoId = intent.getStringExtra("videoId")!!
+        val languages = StreamsResolver.automaticLanguages(this, intent.getStringExtra("id"))
+        if (!pick && languages.isNotEmpty()) {
+            // The ordered retry queue stays in the player so large add-on lists never go through an Intent.
+            startActivity(Intent(this, PlayerActivity::class.java).putExtras(intent).apply { removeExtra("sources") })
+            return finish()
+        }
         val name = intent.getStringExtra("name") ?: ""
         val episode = intent.getStringExtra("episode") ?: intent.getStringExtra("label")?.removePrefix(name)?.trim(' ', '·')
         val where = episode?.split("·")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
@@ -77,8 +91,6 @@ class StreamsActivity : Screen() {
         }
         languageStrip = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false; clipChildren = false; clipToPadding = false; visibility = View.GONE
-            // The language chips run past the edge on a phone: fade them there so it is clear they scroll.
-            if (Handheld.isHandheld(this@StreamsActivity)) { isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(28)) }
         }
         val rows = column(Gravity.START)
         val playbackMessage = intent.getStringExtra("message")
@@ -99,7 +111,6 @@ class StreamsActivity : Screen() {
             if (asAddonWrites) visibility = View.GONE // each row says it already
         }
         val help = LinearLayout(this).apply {
-            if (upright) visibility = View.GONE // the remote's OK hint means nothing upright
             gravity = Gravity.CENTER_VERTICAL
             addView(text("OK", 9f, bold = true, color = BASE).apply {
                 background = rounded(TUNGSTEN, 3); includeFontPadding = false; setPadding(dp(4), dp(1), dp(4), dp(1))
@@ -143,14 +154,12 @@ class StreamsActivity : Screen() {
                 addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
                 addView(addonText, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6); marginStart = dp(12); marginEnd = dp(12) })
                 addView(help, LinearLayout.LayoutParams(-1, dp(34)))
-            }, if (upright) FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(PAD), dp(58), dp(PAD), dp(16)) }
-            else FrameLayout.LayoutParams(resources.displayMetrics.widthPixels * (if (asAddonWrites) 80 else 62) / 100, -1).apply {
+            }, FrameLayout.LayoutParams(resources.displayMetrics.widthPixels * (if (asAddonWrites) 80 else 62) / 100, -1).apply {
                 setMargins(dp(PAD), dp(27), 0, dp(27))
             })
-            if (!upright) addView(TextClock(this@StreamsActivity).apply {
+            addView(TextClock(this@StreamsActivity).apply {
                 format12Hour = "h:mm a"; format24Hour = "HH:mm"
                 textSize = SMALL; setTextColor(TEXT_2)
-                if (Handheld.isHandheld(this@StreamsActivity)) visibility = View.GONE // the phone's status bar has the time
             }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(36); rightMargin = dp(PAD)
             })
@@ -166,16 +175,15 @@ class StreamsActivity : Screen() {
             if (focus) again.requestFocus()
         }
         background({
-            val own = (listOf(MovieboxAddon(), HouseAddon()) + Stremio.addons(key)).filter { it.providesStreams }
+            val own = Stremio.addons(key).filter { it.providesStreams }
             val lentAnswers = lenders.map { lender ->
                 runCatching { (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable } }
             }
             lenderFailure = lentAnswers.firstNotNullOfOrNull { it.exceptionOrNull() }?.let(::failureOf)
             val lent = lentAnswers.flatMap { it.getOrDefault(emptyList()) }
-            val household = lent.filter { it.serves("stream", type, videoId) }.distinctBy { it.id }
             // Whether any stream add-on is installed besides Stremio's own (Local Files has a stream resource): if so, none
             // of them knows this kind of title.
-            (household + own.filter { it.serves("stream", type, videoId) }.filterNot { mine -> household.any { it.id == mine.id } }) to
+            StreamsResolver.mergeStreamAddons(own, lent, type, videoId) to
                 (own.any { !it.official } || lent.isNotEmpty())
         }) { result ->
             val (addons, anyStreams) = result.getOrElse {
@@ -185,7 +193,7 @@ class StreamsActivity : Screen() {
             if (addons.isEmpty()) {
                 // A shared profile's add-ons that couldn't be read: say that, not "no add-ons".
                 status.text = lenderFailure?.let { failureMessage(R.string.streams_load_failed, it, source = "Stremio", advice = false) }
-                    ?: bt(if (anyStreams) R.string.streams_none_for_kind else R.string.streams_no_addons)
+                    ?: getString(if (anyStreams) R.string.streams_none_for_kind else R.string.streams_no_addons)
                 return@background tryAgain()
             }
             val answers = arrayOfNulls<List<Stream>>(addons.size)
@@ -204,8 +212,12 @@ class StreamsActivity : Screen() {
                 val shown = audio?.let { lang -> ordered.filter { speaks(it, lang) } } ?: ordered
                 count.text = plural(R.plurals.streams_count, shown.size)
                 rows.removeAllViews()
-                playbackMessage?.let { message ->
-                    rows.addView(text(message, SMALL, color = TEXT_2).onArt().apply { setPadding(dp(12), 0, 0, dp(8)) })
+                val message = playbackMessage ?: getString(R.string.streams_no_preferred_audio).takeIf {
+                    languages.isNotEmpty() && ordered.isNotEmpty() &&
+                        eligible.none { stream -> languages.any { StreamsResolver.matchesAutomaticLanguage(stream, it) } }
+                }
+                message?.let {
+                    rows.addView(text(it, SMALL, color = TEXT_2).onArt().apply { setPadding(dp(12), 0, 0, dp(8)) })
                 }
                 cols.visibility = if (shown.isEmpty()) View.GONE else View.VISIBLE
                 val names = addons.map { it.name }
@@ -236,7 +248,7 @@ class StreamsActivity : Screen() {
                     addons[i].configureUrl != null && (failures[i]?.let(::refusedKey) ?: (torrents[i] > 0))
                 }?.let { i -> setupCode(addons[i], torrentsOnly = failures[i] == null)?.let { rows.addView(it, LinearLayout.LayoutParams(-1, -2)) } }
                 if (shown.isEmpty()) tryAgain(focusList)
-                else if (focusList) rows.getChildAt(if (playbackMessage == null) 0 else 1).requestFocus()
+                else if (focusList) rows.getChildAt(if (message == null) 0 else 1).requestFocus()
             }
             fun showList() {
                 listed = true
@@ -252,18 +264,13 @@ class StreamsActivity : Screen() {
 
             // Keep add-on order when earlier ones answer promptly; after 800 ms, a playable later answer can start.
             fun tryStart(allowGaps: Boolean = false) {
-                if (started || pick || listed) return
+                if (started || pick || listed || stopped || isFinishing || isDestroyed) return
                 val ready = readyStreams(answers, allowGaps)
                 val best = rank(ready.filter { it.isVideo && it.playableOn(tv) && wanted(it) }, videoId)
                 if (best.isEmpty() && answers.any { it == null }) return
                 if (best.isEmpty()) return showList()
                 started = true
-                // Every Alder source, so the player can downshift within a dub and switch between dubs in the Audio tab;
-                // other add-ons keep the top few. The ranked order is preserved.
-                val source = internalSourceName(this)
-                val keep = (best.filter { it.title == source } + best.filter { it.title != source }.take(TRY)).toSet()
-                startActivity(Intent(this, PlayerActivity::class.java).putExtras(intent)
-                    .putExtra("sources", JSONArray(best.filter { it in keep }.map { it.toJson() }).toString()))
+                launchPlayer(JSONArray(best.take(TRY).map { it.toJson() }).toString())
                 finish()
             }
 
@@ -296,7 +303,7 @@ class StreamsActivity : Screen() {
      */
     private fun showLanguages(streams: List<Stream>, redraw: () -> Unit) {
         val hasEnglish = streams.any { it.audioLanguages.isEmpty() || it.multiAudio }
-        val mine = Settings.audioLanguage(this)
+        val mine = Languages.base(Settings.preferredAudio(this, intent.getStringExtra("id")))
         val codes = (streams.flatMap { it.audioLanguages } + listOfNotNull("en".takeIf { hasEnglish })).distinct()
             .sortedWith(compareBy({ it != mine }, { it != "en" }, ::languageName))
         if (!audioOpened) {
@@ -325,27 +332,13 @@ class StreamsActivity : Screen() {
     }
 
     /** In [language] by its names: it names that language, or it's multi/dual audio without naming a different one, or (English) it names none. */
-    private fun speaks(s: Stream, language: String) =
-        language in s.audioLanguages || (language == "en" && s.audioLanguages.isEmpty()) ||
-            (s.multiAudio && (s.audioLanguages.isEmpty() || language == "en"))
+    private fun speaks(s: Stream, language: String) = streamSpeaks(s, language)
 
     /**
      * The audio a source names, the profile's language first: "Dutch", "Dutch + English", "Dutch +3". None for a source
      * that names only English or nothing, as most English releases do.
      */
-    private fun spokenTag(s: Stream): String? {
-        val mine = Settings.audioLanguage(this)
-        val codes = s.audioLanguages.sortedWith(compareBy({ it != mine }, { it != "en" }, ::languageName))
-        if (codes.isEmpty() || codes == listOf("en")) return null
-        return languageName(codes[0]) + when (codes.size) {
-            1 -> ""
-            2 -> " + " + languageName(codes[1])
-            else -> " +${codes.size - 1}"
-        }
-    }
-
-    private fun languageName(code: String) =
-        Locale(code).getDisplayLanguage(Locale.getDefault()).ifBlank { code }.replaceFirstChar { it.titlecase(Locale.getDefault()) }
+    private fun spokenTag(s: Stream): String? = streamSpokenTag(s, Settings.audioLanguage(this))
 
     /**
      * A QR code for [addon]'s settings page, to set it up on a phone: a debrid service when it found [torrentsOnly], a new
@@ -384,6 +377,15 @@ class StreamsActivity : Screen() {
     private fun wanted(s: Stream): Boolean =
         StreamsResolver.wanted(this, s, intent.getIntExtra("maxHeight", 0))
 
+    private fun launchPlayer(sources: String, picked: Boolean = false) {
+        startActivity(Intent(this, PlayerActivity::class.java).putExtras(intent)
+            .putExtra("sources", sources)
+            .apply { if (picked) putExtra("picked", true) })
+        // Clear initial resume flags so backing out and picking another source uses saved playback progress.
+        intent.removeExtra("resumeAt")
+        intent.removeExtra("startOver")
+    }
+
     private fun streamRow(s: Stream, addon: String, best: Boolean): View {
         val quality = text(if (s.height > 0) "${s.height}p" else getString(R.string.streams_auto), BODY, bold = true).onArt()
         val detail = if (asAddonWrites) addonRowText(s, best) else LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -409,24 +411,20 @@ class StreamsActivity : Screen() {
                     setResult(RESULT_OK, Intent().putExtra("sources", chosen))
                     return@setOnClickListener finish()
                 }
-                startActivity(Intent(this@StreamsActivity, PlayerActivity::class.java).putExtras(intent)
-                    .putExtra("sources", chosen).putExtra("picked", true))
+                launchPlayer(chosen, picked = true)
             }
         }
     }
 
-    /** Settings › Source list › As the add-on writes it: the add-on's own lines, as Stremio shows them. The built-in
-     *  source (Moviebox/House) is shown under the operator's brand name, not the hardcoded "Alder". */
+    /** Settings › Source list › As the add-on writes it: the add-on's own lines, as Stremio shows them. */
     private fun addonRowText(s: Stream, best: Boolean) = column(Gravity.START).apply {
         val name = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         if (best) name.addView(bestTag(), wrap().apply { marginEnd = dp(7) })
-        val sourceName = if (s.title == internalSourceName(context)) Branding.name(context) else s.title
-        name.addView(text(sourceName.lines().map(String::trim).filter(String::isNotEmpty).joinToString(" "), SMALL, bold = true, color = TEXT_2)
+        name.addView(text(s.title.lines().map(String::trim).filter(String::isNotEmpty).joinToString(" "), SMALL, bold = true, color = TEXT_2)
             .onArt().apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         addView(name)
         // Every line the add-on wrote, run together: AIOStreams puts one fact per line, which fit three sources a screen.
-        val desc = if (s.title == internalSourceName(context)) Branding.brand(s.description, context) else s.description
-        addView(text(desc.lines().map(String::trim).filter(String::isNotEmpty).joinToString("  ·  "), SMALL, color = TEXT)
+        addView(text(s.description.lines().map(String::trim).filter(String::isNotEmpty).joinToString("  ·  "), SMALL, color = TEXT)
             .onArt().apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
     }
 
@@ -455,7 +453,6 @@ class StreamsActivity : Screen() {
                 else -> tag
             }
             detail.addView(text(words.uppercase(), 9f, bold = true, color = TUNGSTEN).apply {
-                maxLines = 1; ellipsize = TextUtils.TruncateAt.END // a long name (PORTUGUESE) stays on one line, not three
                 letterSpacing = 0.03f
                 background = GradientDrawable().apply {
                     setColor(Color.TRANSPARENT); cornerRadius = dp(3).toFloat(); setStroke(dp(1), 0x80F3D9B1.toInt())
@@ -466,8 +463,6 @@ class StreamsActivity : Screen() {
         if (s.torrent != null) s.seeders?.let { n ->
             detail.addView(text("👤 $n", SMALL, bold = true, color = TEXT_2).onArt(), wrap().apply { marginEnd = dp(6) })
         }
-        // Upright there is no room for the provider's name beside the tags: it only showed as "Strea…".
-        if (upright) return
         val provider = s.title.lineSequence().firstOrNull().orEmpty().substringBefore('(')
             .replace(Regex("^\\[[^]]+]\\s*"), "").trim().takeIf { it.isNotBlank() && !it.matches(Regex("\\d+p")) } ?: addon
         detail.addView(text(provider, SMALL, color = TEXT_3).onArt().apply {
@@ -491,9 +486,9 @@ class StreamsActivity : Screen() {
 
     /** [noSourceReasons] in the viewer's language. */
     private val sourceWords by lazy { object : SourceWords() {
-        override fun failed(names: String) = bt(R.string.no_sources_failed, names)
+        override fun failed(names: String) = getString(R.string.no_sources_failed, names)
         override fun torrentsOnly(names: String) = getString(R.string.no_sources_torrents, names)
-        override fun linksOnly(names: String) = bt(R.string.no_sources_links, names)
+        override fun linksOnly(names: String) = getString(R.string.no_sources_links, names)
         override fun unplayable(count: Int) = plural(R.plurals.no_sources_unplayable, count)
         override fun none() = getString(R.string.no_sources_none)
         override fun reason(e: Throwable) = when (val english = failureReason(e)) {
@@ -517,6 +512,28 @@ class StreamsActivity : Screen() {
         const val ROW_H = 38 // dp a source row: eight fit above the help line, as on the mock
     }
 }
+
+/** In [language] by its names: it names that language, or it's multi/dual audio without naming a different one, or (English) it names none. */
+internal fun streamSpeaks(s: Stream, language: String): Boolean {
+    val base = Languages.base(language)
+    return base in s.audioLanguages || (base == "en" && s.audioLanguages.isEmpty()) ||
+        (s.multiAudio && (s.audioLanguages.isEmpty() || base == "en"))
+}
+
+/** The audio a source names, [audioLanguage] first: "Dutch", "Dutch + English", "Dutch +3". */
+internal fun streamSpokenTag(s: Stream, audioLanguage: String): String? {
+    val mine = Languages.base(audioLanguage)
+    val codes = s.audioLanguages.sortedWith(compareBy({ it != mine }, { it != "en" }, ::languageName))
+    if (codes.isEmpty() || codes == listOf("en")) return null
+    return languageName(codes[0]) + when (codes.size) {
+        1 -> ""
+        2 -> " + " + languageName(codes[1])
+        else -> " +${codes.size - 1}"
+    }
+}
+
+internal fun languageName(code: String) =
+    Locale(code).getDisplayLanguage(Locale.getDefault()).ifBlank { code }.replaceFirstChar { it.titlecase(Locale.getDefault()) }
 
 /** A source's own words on one run: "Torrentio 4k  —  Night of the Living Dead 1968 2160p BluRay  ·  👤 52 💾 4.35 GB ⚙️ YTS". */
 internal fun addonWords(s: Stream): String = listOf(s.title, s.description)
@@ -578,11 +595,11 @@ internal fun hiddenSourceReasons(names: List<String>, failures: Array<Throwable?
 
 /** The lines of [noSourceReasons]: English here, the viewer's language from StreamsActivity. */
 internal open class SourceWords {
-    open fun failed(names: String) = "Couldn't get sources from $names. Try again, or check the add-on in ${internalSourceName()}."
+    open fun failed(names: String) = "Couldn't get sources from $names. Try again, or check the add-on in Stremio."
     open fun torrentsOnly(names: String) =
         "$names found only torrents. A TV plays torrents through a debrid service, such as Real-Debrid, connected in the add-on's settings."
     open fun linksOnly(names: String) = "$names only has links that open in a browser or on YouTube, which Alder can't play."
-    open fun unplayable(count: Int) = "$count ${if (count == 1) "source needs" else "sources need"} a video format this device can't decode."
+    open fun unplayable(count: Int) = "$count ${if (count == 1) "source needs" else "sources need"} a video format this TV can't decode."
     open fun none() = "Your add-ons have no sources for this title."
     open fun reason(e: Throwable) = failureReason(e)
 }

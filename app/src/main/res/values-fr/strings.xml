@@ -8,35 +8,26 @@
     <string name="action_cancel">Annuler</string>
     <string name="action_try_again">Réessayer</string>
     <string name="action_got_it">Compris</string>
-    <string name="upgrade_title">Abonnez-vous pour regarder</string>
-    <string name="upgrade_message">Un abonnement est requis pour regarder sur ce compte.</string>
-    <string name="upgrade_pay_web">Payer sur le web</string>
-    <string name="upgrade_unavailable">Les paiements ne sont pas disponibles pour le moment. Veuillez contacter le support.</string>
     <string name="finding_sources">Recherche de sources…</string>
     <string name="key_browse">Parcourir</string>
     <string name="key_back">Retour</string>
     <string name="key_exit">Quitter</string>
 
     <!-- Updates -->
+    <string name="updates_allow_title">Autoriser Alder à installer des mises à jour</string>
+    <string name="updates_allow_steps">Sur Fire TV : Paramètres › Mon Fire TV › Options pour les développeurs › Installer des applis inconnues, puis activez Alder. Sur Google TV : Paramètres › Applis › Sécurité et restrictions › Sources inconnues, puis activez Alder. Sélectionnez ensuite Installer à nouveau.</string>
+    <string name="updates_downloading">Téléchargement d’Alder %1$s… Alder se ferme pour se mettre à jour. Rouvrez-le ensuite.</string>
+    <string name="updates_download_failed">Impossible de télécharger la mise à jour</string>
+    <string name="updates_download_failed_desc">Vérifiez la connexion du téléviseur et réessayez depuis Paramètres › À propos.</string>
 
     <!-- What's new -->
     <string name="whats_new">Nouveautés</string>
     <string name="whats_new_no_notes">Aucune note pour la version %1$s.</string>
     <string name="whats_new_version">Version %1$s</string>
+    <string name="whats_new_preview">Aperçu de la version</string>
+    <string name="whats_new_example_player">Exemple de lecteur externe</string>
     <string name="whats_new_group">Nouveau</string>
-    <plurals name="whats_new_highlights">
-        <item quantity="one">Nouveautés · %1$d temps fort</item>
-        <item quantity="many">Nouveautés · %1$d temps forts</item>
-        <item quantity="other">Nouveautés · %1$d temps forts</item>
-    </plurals>
-    <string name="whats_new_all">Toutes les modifications (%1$d)</string>
     <string name="whats_new_highlights_short">Temps forts</string>
-    <string name="whats_new_back">← Retour aux temps forts</string>
-    <plurals name="whats_new_see_all">
-        <item quantity="one">Voir %1$d modification  →</item>
-        <item quantity="many">Voir les %1$d modifications  →</item>
-        <item quantity="other">Voir les %1$d modifications  →</item>
-    </plurals>
 
     <!-- Home -->
     <string name="tab_home">Accueil</string>
@@ -60,10 +51,14 @@
     <string name="tab_my_list">My Alder</string>
     <string name="nav_profile">Profil</string>
     <string name="nav_search">Rechercher</string>
+    <string name="updates_ready">Alder %1$s est prêt</string>
+    <string name="updates_ready_desc">L’installer maintenant ? Cela prend une minute, et vos profils et paramètres sont conservés.</string>
+    <string name="action_later">Plus tard</string>
+    <string name="action_install">Installer</string>
+    <string name="menu_install_update">Installer la mise à jour (%1$s)</string>
     <string name="menu_switch_profile">Changer de profil</string>
     <string name="menu_settings">Paramètres</string>
     <string name="action_play">Lecture</string>
-    <string name="action_stop">Arrêter</string>
     <string name="action_resume">Reprendre</string>
     <string name="stopped_at">Arrêté à %1$s</string>
     <string name="time_left_hours">%1$d h %2$d min restantes</string>
@@ -75,7 +70,7 @@
     </plurals>
     <string name="home_unreachable">Impossible de joindre Stremio. Vérifiez la connexion du téléviseur.</string>
     <string name="row_continue">Reprendre</string>
-
+    <string name="home_no_picks">Des suggestions pour vous apparaissent ici dès que Watchly est installé sur le compte Stremio de ce profil. Séries et Films ont plus à découvrir.</string>
     <string name="page_no_movie_catalogs">Aucune de vos extensions n’a de catalogue de films. Ajoutez-en une (AIOMetadata, Cinemeta) dans Stremio.</string>
     <string name="page_no_show_catalogs">Aucune de vos extensions n’a de catalogue de séries. Ajoutez-en une (AIOMetadata, Cinemeta) dans Stremio.</string>
     <string name="page_no_live_catalogs">Aucune de vos extensions n’a de catalogue en direct. Ajoutez-en une dans Stremio.</string>
@@ -160,7 +155,7 @@
     <string name="player_audio_subtitles">Audio et sous-titres</string>
     <string name="player_speed">Vitesse de lecture</string>
     <string name="player_speed_passthrough_note">Le son se coupe brièvement lors du passage à 1× ou depuis 1×.</string>
-    <string name="player_change_stream">Audio et doublage</string>
+    <string name="player_change_stream">Changer de source</string>
     <string name="player_pause">Pause</string>
     <string name="player_info">Infos</string>
     <string name="player_live">Direct</string>
@@ -199,7 +194,7 @@
     <string name="color">Couleur</string>
     <string name="background_box">Fond</string>
     <string name="sleep_timer">Minuterie de veille</string>
-    <string name="player_change_stream_arrow">Audio et doublage  →</string>
+    <string name="player_change_stream_arrow">Changer de source  →</string>
     <string name="subtitles_off">Sous-titres désactivés</string>
     <string name="subtitles_on">Sous-titres activés</string>
     <string name="subtitles_in">Sous-titres en %1$s</string>
@@ -263,7 +258,7 @@
     <string name="player_no_other_app">Aucun autre lecteur vidéo sur ce téléviseur. Alder lit la vidéo.</string>
     <string name="clear_dialogue_setting_hint">Fait ressortir les voix par-dessus la musique et les effets forts sur les haut-parleurs du téléviseur.</string>
     <string name="dubbed">Versions doublées</string>
-    <string name="dubbed_hint">VO d’abord place les versions doublées en dernier ; Ma langue d’abord utilise la langue audio de ce profil.</string>
+    <string name="dubbed_hint">VO d’abord place les versions doublées en dernier. Ma langue d’abord vérifie la langue audio dans le lecteur Alder avant la lecture automatique. Vous pouvez toujours choisir une source.</string>
     <string name="dubbed_original">VO d’abord</string>
     <string name="dubbed_mine">Ma langue d’abord</string>
     <string name="subs_default">Sous-titres par défaut</string>
@@ -324,6 +319,10 @@
     <string name="ratings_source">Notes</string>
     <string name="ratings_source_hint">Choisit les notes des pages de titres et de l’accueil. Letterboxd ne couvre que les films et demande une clé MDBList. Les séries utilisent toujours IMDb.</string>
     <string name="ratings_both">Les deux</string>
+    <string name="episode_badges">Badges de nouveaux épisodes</string>
+    <string name="episode_badges_hint">Choisit le nombre sur les affiches de séries. Nouvellement diffusés compte les épisodes sortis après votre dernier visionnage. Saison en cours compte les épisodes restants de la saison que vous regardez.</string>
+    <string name="episode_badges_aired">Nouvellement diffusés</string>
+    <string name="episode_badges_season">Saison en cours</string>
     <string name="mdblist_key">Clé MDBList</string>
     <string name="mdblist_key_hint">Votre clé d’API gratuite sur mdblist.com/preferences. Alder l’utilise uniquement pour les notes Letterboxd.</string>
     <string name="key_not_set">Non définie</string>
@@ -346,6 +345,12 @@
     <string name="about_hint">Alder est une interface TV pour votre compte Stremio.</string>
     <string name="about_desc">Une interface TV pour votre compte Stremio.</string>
     <string name="whats_new_hint">Les modifications de la version installée sur ce téléviseur.</string>
+    <string name="updates">Mises à jour</string>
+    <string name="updates_checking">Vérification…</string>
+    <string name="updates_hint">Les nouvelles versions viennent des publications d’Alder sur GitHub.</string>
+    <string name="updates_install">Installer %1$s  ›</string>
+    <string name="updates_check_failed">Vérification impossible · Réessayer  ›</string>
+    <string name="updates_up_to_date">À jour</string>
     <string name="report_send">Envoyer le rapport</string>
     <string name="report_no">Non</string>
     <string name="report_send_hint">Envoie le dernier plantage, les types d’erreurs récentes et les résultats des nouvelles tentatives, la version d’Alder et le modèle du téléviseur. Aucune donnée de compte.</string>
@@ -365,8 +370,8 @@
     <string name="unhide_row_hint">Sélectionnez une rangée pour la remettre.</string>
     <string name="custom">Personnalisé</string>
     <string name="source_choice">Choix de la source</string>
-    <string name="source_choice_hint">Meilleure image : Blu-ray complet et Dolby Vision d’abord. Équilibré : fichiers plus légers. Démarrage rapide : versions web. Ordre de l’extension : suit l’extension.</string>
-    <string name="preset_addon_order">Ordre de l’extension</string>
+    <string name="source_choice_hint">Meilleure image : Blu-ray complet et Dolby Vision d’abord. Équilibré : fichiers plus légers. Démarrage rapide : versions web. N’importe quelle version : la copie la plus nette, quelle que soit la version.</string>
+    <string name="preset_addon_order">N’importe quelle version</string>
     <string name="preset_best_picture">Meilleure image</string>
     <string name="preset_balanced">Équilibré</string>
     <string name="preset_fast_start">Démarrage rapide</string>
@@ -380,8 +385,7 @@
     <string name="search_remove_query">Retirer %1$s</string>
     <string name="search_hold_to_remove">Maintenez OK pour retirer</string>
     <string name="search_popular_unavailable">Les titres populaires sont indisponibles.</string>
-    <string name="search_popular_movies">Films Populaires</string>
-    <string name="search_popular_series">Séries Populaires</string>
+    <string name="search_popular">Populaires</string>
     <string name="search_unavailable">La recherche est indisponible pour le moment.</string>
     <string name="search_no_matches">Aucun résultat · Essayez un titre plus court</string>
     <plurals name="search_titles">
@@ -569,73 +573,10 @@
     <string name="library_load_failed">Impossible de charger votre bibliothèque Stremio</string>
     <string name="filmography_loading">Recherche de titres…</string>
     <string name="filmography_empty">Aucun autre titre trouvé dans vos catalogues.</string>
-    <string name="profiles_open_link">Ouvrir la page de connexion</string>
-    <string name="profiles_email">E-mail</string>
-    <string name="profiles_password">Mot de passe</string>
-    <string name="profiles_sign_in_action">Se connecter</string>
-    <string name="profiles_login_failed">Cet e-mail ou ce mot de passe n\'a pas fonctionné.</string>
-    <string name="profiles_use_link">Utiliser un lien</string>
-    <string name="profiles_sign_up_action">S\'inscrire</string>
-    <string name="profiles_sign_up_consent">En vous inscrivant, vous acceptez les Conditions d\'utilisation et la Politique de confidentialité</string>
-    <string name="profiles_sign_up_failed">Impossible de créer votre compte.</string>
-    <string name="card_more">Plus d\'options</string>
-    <string name="upgrade_terms">Conditions</string>
-    <string name="upgrade_privacy">Confidentialité</string>
-    <string name="action_source_code">Code source</string>
-    <string name="action_install_server">Installer le serveur de streaming</string>
-    <!-- Family sharing: the subscription's invite list, for owners, managers and members. -->
-    <string name="family_sharing">Partage familial</string>
-    <string name="family_hint">Partagez votre forfait avec votre famille ou vos amis, ou voyez avec qui vous le partagez.</string>
-    <string name="family_seats">%1$d sur %2$d places</string>
-    <string name="family_shared_by">Partagé par %1$s</string>
-    <string name="family_manage_hint">Choisissez une personne pour changer son rôle ou la retirer.</string>
-    <string name="family_over_title">Au-delà du forfait</string>
-    <string name="family_over_hint">Supprimez encore %1$d pour revenir dans les limites du forfait.</string>
-    <string name="family_member_hint">Changez le rôle de cette personne ou retirez-la du forfait.</string>
-    <string name="family_member_desc">Vous utilisez le forfait familial de %1$s. Le propriétaire gère les membres.</string>
-    <string name="family_joined">A rejoint</string>
-    <string name="family_pending">En attente</string>
-    <string name="family_manager">Gestionnaire</string>
-    <string name="family_member">Membre</string>
-    <string name="family_make_manager">Nommer gestionnaire</string>
-    <string name="family_make_member">Rétablir comme membre</string>
-    <string name="family_remove">Retirer</string>
-    <string name="family_back">Retour</string>
-    <string name="family_close">Fermer</string>
-    <string name="family_email_in_household">%1$s est déjà dans cette famille</string>
-    <string name="family_remove_hint">Retirer cette personne du forfait partagé ?</string>
-    <string name="family_already">Cette personne est déjà invitée.</string>
-    <string name="family_no_seats">Il ne reste plus de places sur ce forfait.</string>
-    <string name="family_bad_email">Saisissez une adresse e-mail valide.</string>
-    <string name="family_self">Vous ne pouvez pas vous inviter vous-même.</string>
-    <string name="family_not_allowed">Seul le propriétaire du forfait peut faire cela.</string>
-    <string name="family_failed">Impossible de mettre à jour le forfait. Réessayez.</string>
-    <string name="family_rename">Renommer</string>
-    <string name="family_rename_title">Nom du profil</string>
-    <string name="family_resend">Renvoyer l’invitation</string>
-    <string name="family_transfer">Devenir propriétaire</string>
-    <string name="family_transfer_hint">Transférer ce forfait à cette personne ? Elle devient propriétaire et vous restez gestionnaire.</string>
-    <string name="family_leave">Quitter le forfait</string>
-    <string name="family_leave_hint">Quitter ce forfait partagé ? Vous en perdrez l’accès.</string>
-    <string name="family_expired">Expiré</string>
-    <string name="family_manage_title">Foyer · %1$d sur %2$d places</string>
-    <string name="family_manage_title_short">Gérer le foyer</string>
-    <string name="family_billing">Facturation</string>
-    <string name="family_members_roles">Membres et rôles</string>
-    <string name="family_profiles_count">Profils (%1$d)</string>
-    <string name="family_add_member">Ajouter un membre</string>
-    <string name="family_billing_plan">Forfait : %1$s</string>
-    <string name="family_billing_status">Statut : %1$s</string>
-    <string name="family_billing_open">Ouvert</string>
-    <string name="family_billing_active">Actif</string>
-    <string name="family_billing_required">Paiement requis</string>
-    <string name="family_billing_pay">Payer / gérer sur le web</string>
-    <string name="family_plan_none">Aucun forfait</string>
-    <string name="family_name_hint">Saisis un nom</string>
-    <string name="family_not_joined">Cette personne n’a pas encore rejoint.</string>
-    <string name="family_target_has_plan">Cette personne a déjà son propre forfait.</string>
-    <string name="family_email_unavailable">Les invitations par e-mail ne sont pas disponibles pour le moment.</string>
-    <string name="profiles_limit_title">Votre foyer est complet</string>
-    <string name="profiles_limit_desc">Votre forfait autorise %1$d profils. Retirez quelqu’un pour faire de la place ou passez à un forfait supérieur.</string>
-    <string name="family_owner">Propriétaire</string>
+    <string name="streams_no_preferred_audio">Aucune source ne correspond aux langues choisies pour la lecture automatique. Choisissez une source pour continuer.</string>
+    <string name="audio_fallback">Langue audio de secours</string>
+    <string name="audio_fallback_hint">Avec Ma langue d’abord, Alder essaie votre langue, cette langue de secours, puis l’anglais. Sélectionnez Désactivé pour utiliser uniquement votre langue.</string>
+    <string name="failure_preferred_audio">aucune piste audio prise en charge dans votre langue préférée</string>
+    <string name="failure_advice_preferred_audio">Choisissez une source avec votre langue audio.</string>
+    <string name="list_added_on">Ajouté le %1$s</string>
 </resources>

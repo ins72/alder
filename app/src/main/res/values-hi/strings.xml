@@ -8,33 +8,26 @@
     <string name="action_cancel">रद्द करें</string>
     <string name="action_try_again">फिर से कोशिश करें</string>
     <string name="action_got_it">समझ गए</string>
-    <string name="upgrade_title">देखने के लिए सब्सक्राइब करें</string>
-    <string name="upgrade_message">इस खाते पर देखने के लिए सब्सक्रिप्शन आवश्यक है।</string>
-    <string name="upgrade_pay_web">वेब पर भुगतान करें</string>
-    <string name="upgrade_unavailable">भुगतान अभी उपलब्ध नहीं है। कृपया सहायता से संपर्क करें।</string>
     <string name="finding_sources">स्रोत खोजे जा रहे हैं…</string>
     <string name="key_browse">ब्राउज़ करें</string>
     <string name="key_back">वापस</string>
     <string name="key_exit">बाहर निकलें</string>
 
     <!-- Updates -->
+    <string name="updates_allow_title">Alder को अपडेट इंस्टॉल करने दें</string>
+    <string name="updates_allow_steps">Fire TV पर: Settings › My Fire TV › Developer options › Install unknown apps में जाकर Alder चालू करें। Google TV पर: Settings › Apps › Security &amp; restrictions › Unknown sources में जाकर Alder चालू करें। फिर Install दोबारा चुनें।</string>
+    <string name="updates_downloading">Alder %1$s डाउनलोड हो रहा है… अपडेट के लिए Alder बंद होगा। बाद में इसे फिर खोलें।</string>
+    <string name="updates_download_failed">अपडेट डाउनलोड नहीं हो सका</string>
+    <string name="updates_download_failed_desc">टीवी का कनेक्शन जाँचें और सेटिंग › जानकारी से फिर कोशिश करें।</string>
 
     <!-- What's new -->
     <string name="whats_new">नया क्या है</string>
     <string name="whats_new_no_notes">वर्शन %1$s के लिए कोई नोट नहीं है।</string>
     <string name="whats_new_version">वर्शन %1$s</string>
+    <string name="whats_new_preview">रिलीज़ का पूर्वावलोकन</string>
+    <string name="whats_new_example_player">बाहरी प्लेयर का उदाहरण</string>
     <string name="whats_new_group">नया</string>
-    <plurals name="whats_new_highlights">
-        <item quantity="one">नया क्या है · %1$d खास बात</item>
-        <item quantity="other">नया क्या है · %1$d खास बातें</item>
-    </plurals>
-    <string name="whats_new_all">सभी बदलाव (%1$d)</string>
     <string name="whats_new_highlights_short">खास बातें</string>
-    <string name="whats_new_back">← खास बातों पर वापस</string>
-    <plurals name="whats_new_see_all">
-        <item quantity="one">%1$d बदलाव देखें  →</item>
-        <item quantity="other">सभी %1$d बदलाव देखें  →</item>
-    </plurals>
 
     <!-- Home -->
     <string name="tab_home">होम</string>
@@ -58,10 +51,14 @@
     <string name="tab_my_list">My Alder</string>
     <string name="nav_profile">प्रोफ़ाइल</string>
     <string name="nav_search">खोजें</string>
+    <string name="updates_ready">Alder %1$s तैयार है</string>
+    <string name="updates_ready_desc">अभी इंस्टॉल करें? इसमें एक मिनट लगता है, और आपकी प्रोफ़ाइलें और सेटिंग बनी रहती हैं।</string>
+    <string name="action_later">बाद में</string>
+    <string name="action_install">इंस्टॉल करें</string>
+    <string name="menu_install_update">अपडेट इंस्टॉल करें (%1$s)</string>
     <string name="menu_switch_profile">प्रोफ़ाइल बदलें</string>
     <string name="menu_settings">सेटिंग</string>
     <string name="action_play">चलाएँ</string>
-    <string name="action_stop">रोकें</string>
     <string name="action_resume">जारी रखें</string>
     <string name="stopped_at">%1$s पर रुका</string>
     <string name="time_left_hours">%1$d घं %2$d मि बाकी</string>
@@ -72,7 +69,7 @@
     </plurals>
     <string name="home_unreachable">Stremio से संपर्क नहीं हो सका। टीवी का कनेक्शन जाँचें।</string>
     <string name="row_continue">देखना जारी रखें</string>
-
+    <string name="home_no_picks">इस प्रोफ़ाइल के Stremio खाते पर Watchly इंस्टॉल होते ही आपके लिए सुझाव यहाँ दिखेंगे। शो और फ़िल्में में देखने को और भी है।</string>
     <string name="page_no_movie_catalogs">आपके किसी भी ऐड-ऑन में फ़िल्मों का कैटलॉग नहीं है। Stremio में एक जोड़ें (AIOMetadata, Cinemeta)।</string>
     <string name="page_no_show_catalogs">आपके किसी भी ऐड-ऑन में शो का कैटलॉग नहीं है। Stremio में एक जोड़ें (AIOMetadata, Cinemeta)।</string>
     <string name="page_no_live_catalogs">आपके किसी भी ऐड-ऑन में लाइव कैटलॉग नहीं है। Stremio में एक जोड़ें।</string>
@@ -157,7 +154,7 @@
     <string name="player_audio_subtitles">ऑडियो और सबटाइटल</string>
     <string name="player_speed">प्लेबैक स्पीड</string>
     <string name="player_speed_passthrough_note">1× पर या उससे बदलने पर ऑडियो थोड़ी देर रुकता है।</string>
-    <string name="player_change_stream">ऑडियो और डब</string>
+    <string name="player_change_stream">स्रोत बदलें</string>
     <string name="player_pause">रोकें</string>
     <string name="player_info">जानकारी</string>
     <string name="player_live">लाइव</string>
@@ -196,7 +193,7 @@
     <string name="color">रंग</string>
     <string name="background_box">पृष्ठभूमि</string>
     <string name="sleep_timer">स्लीप टाइमर</string>
-    <string name="player_change_stream_arrow">ऑडियो और डब  →</string>
+    <string name="player_change_stream_arrow">स्रोत बदलें  →</string>
     <string name="subtitles_off">सबटाइटल बंद</string>
     <string name="subtitles_on">सबटाइटल चालू</string>
     <string name="subtitles_in">%1$s सबटाइटल</string>
@@ -260,7 +257,7 @@
     <string name="player_no_other_app">इस टीवी पर कोई दूसरा वीडियो प्लेयर नहीं है। Alder वीडियो चलाता है।</string>
     <string name="clear_dialogue_setting_hint">टीवी स्पीकर पर संगीत और तेज़ इफ़ेक्ट के ऊपर आवाज़ें उभारता है।</string>
     <string name="dubbed">डब रिलीज़</string>
-    <string name="dubbed_hint">पहले मूल भाषा डब रिलीज़ को आख़िर में रखता है; पहले मेरी भाषा इस प्रोफ़ाइल की ऑडियो भाषा का इस्तेमाल करता है।</string>
+    <string name="dubbed_hint">पहले मूल भाषा डब रिलीज़ को आख़िर में रखता है। पहले मेरी भाषा में Alder का प्लेयर अपने आप चलाने से पहले ऑडियो की भाषा जाँचता है। आप अब भी कोई भी स्रोत चुन सकते हैं।</string>
     <string name="dubbed_original">पहले मूल भाषा</string>
     <string name="dubbed_mine">पहले मेरी भाषा</string>
     <string name="subs_default">डिफ़ॉल्ट रूप से सबटाइटल</string>
@@ -321,6 +318,10 @@
     <string name="ratings_source">रेटिंग</string>
     <string name="ratings_source_hint">टाइटल पेज और होम पर रेटिंग चुनें। Letterboxd केवल फ़िल्मों के लिए है और इसके लिए MDBList कुंजी चाहिए। शो हमेशा IMDb दिखाते हैं।</string>
     <string name="ratings_both">दोनों</string>
+    <string name="episode_badges">नए एपिसोड बैज</string>
+    <string name="episode_badges_hint">सीरीज़ पोस्टर पर दिखने वाली संख्या चुनें। नए प्रसारित पिछली बार देखने के बाद आए एपिसोड गिनता है। मौजूदा सीज़न आपके देखे जा रहे सीज़न के बाकी एपिसोड गिनता है।</string>
+    <string name="episode_badges_aired">नए प्रसारित</string>
+    <string name="episode_badges_season">मौजूदा सीज़न</string>
     <string name="mdblist_key">MDBList कुंजी</string>
     <string name="mdblist_key_hint">mdblist.com/preferences से आपकी मुफ़्त API कुंजी। Alder इसका उपयोग केवल Letterboxd रेटिंग के लिए करता है।</string>
     <string name="key_not_set">सेट नहीं</string>
@@ -343,6 +344,12 @@
     <string name="about_hint">Alder आपके Stremio खाते के लिए एक टीवी इंटरफ़ेस है।</string>
     <string name="about_desc">आपके Stremio खाते के लिए एक टीवी इंटरफ़ेस।</string>
     <string name="whats_new_hint">इस टीवी पर मौजूद वर्शन के बदलाव।</string>
+    <string name="updates">अपडेट</string>
+    <string name="updates_checking">जाँच हो रही है…</string>
+    <string name="updates_hint">नए वर्शन GitHub पर Alder की रिलीज़ से आते हैं।</string>
+    <string name="updates_install">%1$s इंस्टॉल करें  ›</string>
+    <string name="updates_check_failed">जाँच नहीं हो सकी · फिर से कोशिश करें  ›</string>
+    <string name="updates_up_to_date">अप टू डेट</string>
     <string name="report_send">रिपोर्ट भेजें</string>
     <string name="report_no">नहीं</string>
     <string name="report_send_hint">आखिरी क्रैश, हाल की गड़बड़ियों के प्रकार और दोबारा कोशिश के नतीजे, Alder का वर्शन और टीवी मॉडल भेजता है। इसमें खाते की जानकारी नहीं है।</string>
@@ -362,8 +369,8 @@
     <string name="unhide_row_hint">वापस लाने के लिए पंक्ति चुनें।</string>
     <string name="custom">कस्टम</string>
     <string name="source_choice">स्रोत का चुनाव</string>
-    <string name="source_choice_hint">सबसे अच्छी तस्वीर: पहले पूरा Blu-ray और Dolby Vision। संतुलित: छोटी फ़ाइलें। तेज़ शुरुआत: वेब रिलीज़। ऐड-ऑन का क्रम: ऐड-ऑन के हिसाब से।</string>
-    <string name="preset_addon_order">ऐड-ऑन का क्रम</string>
+    <string name="source_choice_hint">सबसे अच्छी तस्वीर: पहले पूरा Blu-ray और Dolby Vision। संतुलित: छोटी फ़ाइलें। तेज़ शुरुआत: वेब रिलीज़। कोई भी रिलीज़: सबसे साफ़ कॉपी, रिलीज़ कोई भी हो।</string>
+    <string name="preset_addon_order">कोई भी रिलीज़</string>
     <string name="preset_best_picture">सबसे अच्छी तस्वीर</string>
     <string name="preset_balanced">संतुलित</string>
     <string name="preset_fast_start">तेज़ शुरुआत</string>
@@ -377,8 +384,7 @@
     <string name="search_remove_query">%1$s हटाएँ</string>
     <string name="search_hold_to_remove">हटाने के लिए OK दबाकर रखें</string>
     <string name="search_popular_unavailable">लोकप्रिय टाइटल उपलब्ध नहीं हैं।</string>
-    <string name="search_popular_movies">लोकप्रिय फ़िल्में</string>
-    <string name="search_popular_series">लोकप्रिय सीरीज़</string>
+    <string name="search_popular">लोकप्रिय</string>
     <string name="search_unavailable">अभी खोज उपलब्ध नहीं है।</string>
     <string name="search_no_matches">कोई नतीजा नहीं · छोटा टाइटल आज़माएँ</string>
     <plurals name="search_titles">
@@ -563,73 +569,10 @@
     <string name="library_load_failed">आपकी Stremio लाइब्रेरी लोड नहीं हो सकी</string>
     <string name="filmography_loading">शीर्षक खोजे जा रहे हैं…</string>
     <string name="filmography_empty">आपके कैटलॉग में कोई अन्य शीर्षक नहीं मिला।</string>
-    <string name="profiles_open_link">साइन-इन पेज खोलें</string>
-    <string name="profiles_email">ईमेल</string>
-    <string name="profiles_password">पासवर्ड</string>
-    <string name="profiles_sign_in_action">साइन इन करें</string>
-    <string name="profiles_login_failed">यह ईमेल या पासवर्ड काम नहीं किया।</string>
-    <string name="profiles_use_link">इसके बजाय लिंक का उपयोग करें</string>
-    <string name="profiles_sign_up_action">साइन अप करें</string>
-    <string name="profiles_sign_up_consent">साइन अप करके आप सेवा की शर्तों और गोपनीयता नीति से सहमत होते हैं</string>
-    <string name="profiles_sign_up_failed">आपका खाता नहीं बनाया जा सका।</string>
-    <string name="card_more">और विकल्प</string>
-    <string name="upgrade_terms">शर्तें</string>
-    <string name="upgrade_privacy">गोपनीयता</string>
-    <string name="action_source_code">स्रोत कोड</string>
-    <string name="action_install_server">स्ट्रीमिंग सर्वर इंस्टॉल करें</string>
-    <!-- Family sharing: the subscription's invite list, for owners, managers and members. -->
-    <string name="family_sharing">परिवार साझाकरण</string>
-    <string name="family_hint">अपना प्लान परिवार या दोस्तों के साथ साझा करें, या देखें कि आप किसके साथ साझा कर रहे हैं।</string>
-    <string name="family_seats">%1$d / %2$d सीटें</string>
-    <string name="family_shared_by">%1$s द्वारा साझा किया गया</string>
-    <string name="family_manage_hint">भूमिका बदलने या हटाने के लिए कोई व्यक्ति चुनें।</string>
-    <string name="family_over_title">आप अपने योजना की सीमा से अधिक हैं</string>
-    <string name="family_over_hint">अपनी योजना की सीमा में लौटने के लिए %1$d और हटाएँ।</string>
-    <string name="family_member_hint">इस व्यक्ति की भूमिका बदलें या इसे प्लान से हटाएं।</string>
-    <string name="family_member_desc">आप %1$s का पारिवारिक प्लान उपयोग कर रहे हैं। स्वामी सदस्यों को प्रबंधित करता है।</string>
-    <string name="family_joined">शामिल हुए</string>
-    <string name="family_pending">लंबित</string>
-    <string name="family_manager">प्रबंधक</string>
-    <string name="family_member">सदस्य</string>
-    <string name="family_make_manager">प्रबंधक बनाएं</string>
-    <string name="family_make_member">सदस्य बनाएं</string>
-    <string name="family_remove">हटाएं</string>
-    <string name="family_back">वापस</string>
-    <string name="family_close">बंद करें</string>
-    <string name="family_email_in_household">%1$s पहले से इस परिवार में है</string>
-    <string name="family_remove_hint">इस व्यक्ति को साझा प्लान से हटाएं?</string>
-    <string name="family_already">वह व्यक्ति पहले ही आमंत्रित है।</string>
-    <string name="family_no_seats">इस प्लान में कोई सीट शेष नहीं है।</string>
-    <string name="family_bad_email">मान्य ईमेल पता दर्ज करें।</string>
-    <string name="family_self">आप स्वयं को आमंत्रित नहीं कर सकते।</string>
-    <string name="family_not_allowed">केवल प्लान का स्वामी ही ऐसा कर सकता है।</string>
-    <string name="family_failed">प्लान अपडेट नहीं किया जा सका। कृपया पुनः प्रयास करें।</string>
-    <string name="family_rename">नाम बदलें</string>
-    <string name="family_rename_title">प्रोफ़ाइल नाम</string>
-    <string name="family_resend">आमंत्रण फिर भेजें</string>
-    <string name="family_transfer">प्लान का स्वामी बनाएं</string>
-    <string name="family_transfer_hint">यह प्लान इस व्यक्ति को सौंपें? वे स्वामी बन जाएंगे और आप प्रबंधक रहेंगे।</string>
-    <string name="family_leave">प्लान छोड़ें</string>
-    <string name="family_leave_hint">यह साझा प्लान छोड़ें? आपकी पहुंच समाप्त हो जाएगी।</string>
-    <string name="family_expired">समाप्त</string>
-    <string name="family_manage_title">परिवार · %1$d / %2$d सीटें</string>
-    <string name="family_manage_title_short">परिवार प्रबंधित करें</string>
-    <string name="family_billing">बिलिंग</string>
-    <string name="family_members_roles">सदस्य और भूमिका</string>
-    <string name="family_profiles_count">प्रोफाइलें (%1$d)</string>
-    <string name="family_add_member">सदस्य जोड़ें</string>
-    <string name="family_billing_plan">योजना: %1$s</string>
-    <string name="family_billing_status">स्थिति: %1$s</string>
-    <string name="family_billing_open">खुला</string>
-    <string name="family_billing_active">सक्रिय</string>
-    <string name="family_billing_required">भुगतान आवश्यक</string>
-    <string name="family_billing_pay">वेब पर भुगतान / प्रबंधित करें</string>
-    <string name="family_plan_none">कोई योजना नहीं</string>
-    <string name="family_name_hint">एक नाम दरज करें</string>
-    <string name="family_not_joined">वह व्यक्ति अभी तक शामिल नहीं हुआ है।</string>
-    <string name="family_target_has_plan">उस व्यक्ति का अपना प्लान पहले से है।</string>
-    <string name="family_email_unavailable">ईमेल द्वारा आमंत्रण अभी उपलब्ध नहीं हैं।</string>
-    <string name="profiles_limit_title">आपका परिवार भर गया है</string>
-    <string name="profiles_limit_desc">आपका प्लान %1$d प्रोफ़ाइल की अनुमति देता है। जगह बनाने के लिए किसी को हटाएं या अपग्रेड करें।</string>
-    <string name="family_owner">स्वामी</string>
+    <string name="streams_no_preferred_audio">कोई भी स्रोत अपने आप चलाने के लिए चुनी गई भाषाओं से मेल नहीं खाता। जारी रखने के लिए कोई स्रोत चुनें।</string>
+    <string name="audio_fallback">वैकल्पिक ऑडियो भाषा</string>
+    <string name="audio_fallback_hint">पहले मेरी भाषा में Alder पहले आपकी चुनी हुई भाषा, फिर यह वैकल्पिक भाषा और फिर अंग्रेज़ी आज़माता है। केवल अपनी चुनी हुई भाषा के लिए बंद चुनें।</string>
+    <string name="failure_preferred_audio">आपकी पसंदीदा भाषा में कोई समर्थित ऑडियो ट्रैक नहीं है</string>
+    <string name="failure_advice_preferred_audio">अपनी ऑडियो भाषा वाला स्रोत चुनें।</string>
+    <string name="list_added_on">%1$s को जोड़ा गया</string>
 </resources>

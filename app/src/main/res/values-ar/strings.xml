@@ -8,41 +8,26 @@
     <string name="action_cancel">إلغاء</string>
     <string name="action_try_again">حاول مرة أخرى</string>
     <string name="action_got_it">فهمت</string>
-    <string name="upgrade_title">اشترك للمشاهدة</string>
-    <string name="upgrade_message">يلزم اشتراك للمشاهدة على هذا الحساب.</string>
-    <string name="upgrade_pay_web">ادفع على الويب</string>
-    <string name="upgrade_unavailable">المدفوعات غير متاحة الآن. يرجى التواصل مع الدعم.</string>
     <string name="finding_sources">جارٍ البحث عن مصادر…</string>
     <string name="key_browse">تصفح</string>
     <string name="key_back">رجوع</string>
     <string name="key_exit">خروج</string>
 
     <!-- Updates -->
+    <string name="updates_allow_title">السماح لـ Alder بتثبيت التحديثات</string>
+    <string name="updates_allow_steps">على Fire TV، انتقل إلى الإعدادات › My Fire TV › خيارات المطوّر › تثبيت التطبيقات غير المعروفة، ثم فعّل Alder. على Google TV، انتقل إلى الإعدادات › التطبيقات › الأمان والقيود › مصادر غير معروفة، ثم فعّل Alder. بعد ذلك، اختر تثبيت مرة أخرى.</string>
+    <string name="updates_downloading">جارٍ تنزيل Alder %1$s… سيُغلق Alder لتثبيت التحديث. افتحه من جديد بعد ذلك.</string>
+    <string name="updates_download_failed">تعذّر تنزيل التحديث</string>
+    <string name="updates_download_failed_desc">تحقّق من اتصال التلفزيون وحاول مرة أخرى من الإعدادات › حول.</string>
 
     <!-- What's new -->
     <string name="whats_new">ما الجديد</string>
     <string name="whats_new_no_notes">لا توجد ملاحظات للإصدار %1$s.</string>
     <string name="whats_new_version">الإصدار %1$s</string>
+    <string name="whats_new_preview">معاينة الإصدار</string>
+    <string name="whats_new_example_player">مثال على مشغّل خارجي</string>
     <string name="whats_new_group">جديد</string>
-    <plurals name="whats_new_highlights">
-        <item quantity="zero">ما الجديد · لا تغييرات بارزة</item>
-        <item quantity="one">ما الجديد · تغيير بارز واحد</item>
-        <item quantity="two">ما الجديد · تغييران بارزان</item>
-        <item quantity="few">ما الجديد · %1$d تغييرات بارزة</item>
-        <item quantity="many">ما الجديد · %1$d تغييرًا بارزًا</item>
-        <item quantity="other">ما الجديد · %1$d تغيير بارز</item>
-    </plurals>
-    <string name="whats_new_all">كل التغييرات (%1$d)</string>
     <string name="whats_new_highlights_short">أبرز التغييرات</string>
-    <string name="whats_new_back">← العودة إلى أبرز التغييرات</string>
-    <plurals name="whats_new_see_all">
-        <item quantity="zero">لا توجد تغييرات</item>
-        <item quantity="one">عرض تغيير واحد  →</item>
-        <item quantity="two">عرض التغييرين  →</item>
-        <item quantity="few">عرض كل التغييرات الـ %1$d  →</item>
-        <item quantity="many">عرض كل التغييرات الـ %1$d  →</item>
-        <item quantity="other">عرض كل التغييرات الـ %1$d  →</item>
-    </plurals>
 
     <!-- Home -->
     <string name="tab_home">الرئيسية</string>
@@ -66,10 +51,14 @@
     <string name="tab_my_list">My Alder</string>
     <string name="nav_profile">الملف الشخصي</string>
     <string name="nav_search">بحث</string>
+    <string name="updates_ready">Alder %1$s جاهز للتثبيت</string>
+    <string name="updates_ready_desc">هل تريد تثبيته الآن؟ يستغرق ذلك دقيقة وتبقى ملفاتك الشخصية وإعداداتك محفوظة.</string>
+    <string name="action_later">لاحقًا</string>
+    <string name="action_install">تثبيت</string>
+    <string name="menu_install_update">تثبيت التحديث (%1$s)</string>
     <string name="menu_switch_profile">تبديل الملف الشخصي</string>
     <string name="menu_settings">الإعدادات</string>
     <string name="action_play">تشغيل</string>
-    <string name="action_stop">إيقاف</string>
     <string name="action_resume">متابعة</string>
     <string name="stopped_at">توقّفت عند %1$s</string>
     <string name="time_left_hours">متبقٍّ %1$d ساعة و%2$d دقيقة</string>
@@ -85,7 +74,7 @@
     </plurals>
     <string name="home_unreachable">تعذّر الاتصال بـ Stremio. تحقّق من اتصال التلفزيون.</string>
     <string name="row_continue">متابعة المشاهدة</string>
-
+    <string name="home_no_picks">تظهر اقتراحات لك هنا بعد تثبيت Watchly في حساب Stremio المرتبط بهذا الملف الشخصي. يمكنك تصفّح المزيد في المسلسلات والأفلام.</string>
     <string name="page_no_movie_catalogs">لا توفّر إضافاتك أي قوائم أفلام. ثبّت إضافة مثل AIOMetadata أو Cinemeta في Stremio.</string>
     <string name="page_no_show_catalogs">لا توفّر إضافاتك أي قوائم مسلسلات. ثبّت إضافة مثل AIOMetadata أو Cinemeta في Stremio.</string>
     <string name="page_no_live_catalogs">لا توفّر إضافاتك أي قوائم بث مباشر. ثبّت إضافة في Stremio.</string>
@@ -170,7 +159,7 @@
     <string name="player_audio_subtitles">الصوت والترجمة</string>
     <string name="player_speed">سرعة التشغيل</string>
     <string name="player_speed_passthrough_note">يتوقف الصوت مؤقتًا عند التبديل إلى 1× أو منها.</string>
-    <string name="player_change_stream">الصوت والدبلجة</string>
+    <string name="player_change_stream">تغيير المصدر</string>
     <string name="player_pause">إيقاف مؤقت</string>
     <string name="player_info">معلومات</string>
     <string name="player_live">مباشر</string>
@@ -209,7 +198,7 @@
     <string name="color">اللون</string>
     <string name="background_box">مربّع خلفية</string>
     <string name="sleep_timer">مؤقت النوم</string>
-    <string name="player_change_stream_arrow">الصوت والدبلجة  →</string>
+    <string name="player_change_stream_arrow">تغيير المصدر  →</string>
     <string name="subtitles_off">إيقاف الترجمة</string>
     <string name="subtitles_on">تشغيل الترجمة</string>
     <string name="subtitles_in">ترجمة باللغة %1$s</string>
@@ -273,7 +262,7 @@
     <string name="player_no_other_app">لا يوجد مشغّل فيديو آخر على هذا التلفزيون. يشغّل Alder الفيديو.</string>
     <string name="clear_dialogue_setting_hint">يرفع صوت الحوار فوق الموسيقى والمؤثرات العالية عند استخدام مكبّرات التلفزيون.</string>
     <string name="dubbed">الإصدارات المدبلجة</string>
-    <string name="dubbed_hint">خيار اللغة الأصلية أولًا يؤخّر الإصدارات المدبلجة. خيار لغتي أولًا يستخدم لغة الصوت لهذا الملف الشخصي.</string>
+    <string name="dubbed_hint">خيار اللغة الأصلية أولًا يؤخّر الإصدارات المدبلجة. يتحقق خيار لغتي أولًا من لغة الصوت في مشغّل Alder قبل التشغيل التلقائي. يمكنك أيضًا اختيار أي مصدر يدويًا.</string>
     <string name="dubbed_original">اللغة الأصلية أولًا</string>
     <string name="dubbed_mine">لغتي أولًا</string>
     <string name="subs_default">الترجمة تلقائيًا</string>
@@ -334,6 +323,10 @@
     <string name="ratings_source">التقييمات</string>
     <string name="ratings_source_hint">اختر التقييمات التي تظهر في صفحات العناوين وفي الرئيسية. يتوفّر Letterboxd للأفلام فقط ويتطلّب مفتاح MDBList. تستخدم المسلسلات IMDb دائمًا.</string>
     <string name="ratings_both">كلاهما</string>
+    <string name="episode_badges">شارات الحلقات الجديدة</string>
+    <string name="episode_badges_hint">اختر الرقم على ملصقات المسلسلات. «المعروضة حديثًا» تعدّ الحلقات التي صدرت بعد آخر مشاهدة. «الموسم الحالي» تعدّ الحلقات المتبقية في الموسم الذي تشاهده.</string>
+    <string name="episode_badges_aired">المعروضة حديثًا</string>
+    <string name="episode_badges_season">الموسم الحالي</string>
     <string name="mdblist_key">مفتاح MDBList</string>
     <string name="mdblist_key_hint">مفتاح API المجاني من mdblist.com/preferences. يستخدمه Alder لجلب تقييمات Letterboxd فقط.</string>
     <string name="key_not_set">غير مضبوط</string>
@@ -356,6 +349,12 @@
     <string name="about_hint">Alder واجهة تلفزيون لحسابك في Stremio.</string>
     <string name="about_desc">واجهة تلفزيون لحسابك في Stremio.</string>
     <string name="whats_new_hint">التغييرات في الإصدار المثبّت على هذا التلفزيون.</string>
+    <string name="updates">التحديثات</string>
+    <string name="updates_checking">جارٍ التحقّق…</string>
+    <string name="updates_hint">تتوفّر إصدارات Alder الجديدة على GitHub.</string>
+    <string name="updates_install">تثبيت %1$s  ›</string>
+    <string name="updates_check_failed">تعذّر التحقّق · حاول مرة أخرى  ›</string>
+    <string name="updates_up_to_date">لديك أحدث إصدار</string>
     <string name="report_send">إرسال تقرير</string>
     <string name="report_no">لا</string>
     <string name="report_send_hint">يرسل تفاصيل آخر تعطّل وأنواع الأخطاء الأخيرة ونتائج المحاولات وإصدار Alder وطراز التلفزيون. لا يتضمّن تفاصيل الحساب.</string>
@@ -375,8 +374,8 @@
     <string name="unhide_row_hint">اختر صفًا لإعادته.</string>
     <string name="custom">مخصّص</string>
     <string name="source_choice">اختيار المصدر</string>
-    <string name="source_choice_hint">أفضل صورة: Blu-ray الكامل وDolby Vision أولًا. متوازن: ملفات أصغر. بدء سريع: إصدارات الويب. ترتيب الإضافة: اتّبع ترتيب الإضافة.</string>
-    <string name="preset_addon_order">ترتيب الإضافة</string>
+    <string name="source_choice_hint">أفضل صورة: Blu-ray الكامل وDolby Vision أولًا. متوازن: ملفات أصغر. بدء سريع: إصدارات الويب. أي إصدار: أوضح نسخة، أيًّا كان الإصدار.</string>
+    <string name="preset_addon_order">أي إصدار</string>
     <string name="preset_best_picture">أفضل صورة</string>
     <string name="preset_balanced">متوازن</string>
     <string name="preset_fast_start">بدء سريع</string>
@@ -390,8 +389,7 @@
     <string name="search_remove_query">إزالة %1$s</string>
     <string name="search_hold_to_remove">اضغط مطولًا على موافق للإزالة</string>
     <string name="search_popular_unavailable">العناوين الرائجة غير متاحة.</string>
-    <string name="search_popular_movies">أفلام شائعة</string>
-    <string name="search_popular_series">مسلسلات شائعة</string>
+    <string name="search_popular">رائج</string>
     <string name="search_unavailable">البحث غير متاح حاليًا.</string>
     <string name="search_no_matches">لا توجد نتائج مطابقة · جرّب عنوانًا أقصر</string>
     <plurals name="search_titles">
@@ -587,73 +585,10 @@
     <string name="library_load_failed">تعذّر تحميل مكتبتك في Stremio</string>
     <string name="filmography_loading">جارٍ البحث عن العناوين…</string>
     <string name="filmography_empty">لم يتم العثور على عناوين أخرى في قوائمك.</string>
-    <string name="profiles_open_link">فتح صفحة تسجيل الدخول</string>
-    <string name="profiles_email">البريد الإلكتروني</string>
-    <string name="profiles_password">كلمة المرور</string>
-    <string name="profiles_sign_in_action">تسجيل الدخول</string>
-    <string name="profiles_login_failed">لم يعمل هذا البريد الإلكتروني أو كلمة المرور.</string>
-    <string name="profiles_use_link">استخدام رابط بدلاً من ذلك</string>
-    <string name="profiles_sign_up_action">إنشاء حساب</string>
-    <string name="profiles_sign_up_consent">من خلال إنشاء حساب فإنك توافق على شروط الخدمة وسياسة الخصوصية</string>
-    <string name="profiles_sign_up_failed">لم يتم إنشاء حسابك.</string>
-    <string name="card_more">المزيد من الخيارات</string>
-    <string name="upgrade_terms">الشروط</string>
-    <string name="upgrade_privacy">الخصوصية</string>
-    <string name="action_source_code">الشيفرة المصدرية</string>
-    <string name="action_install_server">تثبيت خادم البث</string>
-    <!-- Family sharing: the subscription's invite list, for owners, managers and members. -->
-    <string name="family_sharing">المشاركة العائلية</string>
-    <string name="family_hint">شارك خطتك مع العائلة أو الأصدقاء، أو انظر مع من تشاركها.</string>
-    <string name="family_seats">%1$d من %2$d مقاعد</string>
-    <string name="family_shared_by">تمت المشاركة بواسطة %1$s</string>
-    <string name="family_manage_hint">اختر شخصًا لتغيير دوره أو إزالته.</string>
-    <string name="family_over_title">تجاوزت حد خطتك</string>
-    <string name="family_over_hint">أزل %1$d واحدًا إلى حدود خطتك.</string>
-    <string name="family_member_hint">غيّر دور هذا الشخص أو أزله من الخطة.</string>
-    <string name="family_member_desc">أنت تستخدم خطة %1$s العائلية. يتولى المالك إدارة الأعضاء.</string>
-    <string name="family_joined">انضم</string>
-    <string name="family_pending">قيد الانتظار</string>
-    <string name="family_manager">مدير</string>
-    <string name="family_member">عضو</string>
-    <string name="family_make_manager">تعيين كمدير</string>
-    <string name="family_make_member">تعيين كعضو</string>
-    <string name="family_remove">إزالة</string>
-    <string name="family_back">رجوع</string>
-    <string name="family_close">إغلاق</string>
-    <string name="family_email_in_household">%1$s موجود بالفعل في هذه العائلة</string>
-    <string name="family_remove_hint">إزالة هذا الشخص من الخطة المشتركة؟</string>
-    <string name="family_already">هذا الشخص مدعو بالفعل.</string>
-    <string name="family_no_seats">لا توجد مقاعد متبقية في هذه الخطة.</string>
-    <string name="family_bad_email">أدخل عنوان بريد إلكتروني صالحًا.</string>
-    <string name="family_self">لا يمكنك دعوة نفسك.</string>
-    <string name="family_not_allowed">فقط مالك الخطة يمكنه فعل ذلك.</string>
-    <string name="family_failed">تعذر تحديث الخطة. يرجى المحاولة مرة أخرى.</string>
-    <string name="family_rename">إعادة تسمية</string>
-    <string name="family_rename_title">اسم الملف الشخصي</string>
-    <string name="family_resend">إعادة إرسال الدعوة</string>
-    <string name="family_transfer">تعيين كمالك للخطة</string>
-    <string name="family_transfer_hint">نقل هذه الخطة إلى هذا الشخص؟ سيصبح المالك وستبقى أنت مديرًا.</string>
-    <string name="family_leave">مغادرة الخطة</string>
-    <string name="family_leave_hint">مغادرة هذه الخطة المشتركة؟ ستفقد الوصول إليها.</string>
-    <string name="family_expired">منتهية الصلاحية</string>
-    <string name="family_manage_title">الأسرة · %1$d من %2$d مقاعد</string>
-    <string name="family_manage_title_short">إدارة الأسرة</string>
-    <string name="family_billing">الفوترة</string>
-    <string name="family_members_roles">الأعضاء والأدوار</string>
-    <string name="family_profiles_count">الملفات (%1$d)</string>
-    <string name="family_add_member">إضافة عضو</string>
-    <string name="family_billing_plan">الخطة: %1$s</string>
-    <string name="family_billing_status">الحالة: %1$s</string>
-    <string name="family_billing_open">مفتوح</string>
-    <string name="family_billing_active">نشط</string>
-    <string name="family_billing_required">الدفع مطلوب</string>
-    <string name="family_billing_pay">الدفع / الإدارة على الوإب</string>
-    <string name="family_plan_none">لا توجود خطة</string>
-    <string name="family_name_hint">أدخل اسمًا</string>
-    <string name="family_not_joined">لم ينضم هذا الشخص بعد.</string>
-    <string name="family_target_has_plan">هذا الشخص لديه خطته الخاصة بالفعل.</string>
-    <string name="family_email_unavailable">الدعوات عبر البريد الإلكتروني غير متاحة الآن.</string>
-    <string name="profiles_limit_title">أسرتك مكتملة</string>
-    <string name="profiles_limit_desc">خطتك تسمح بـ %1$d ملفات شخصية. أزل شخصًا لإتاحة مساحة أو قم بالترقية للمزيد.</string>
-    <string name="family_owner">المالك</string>
+    <string name="streams_no_preferred_audio">لا توجد مصادر تطابق لغات التشغيل التلقائي. اختر مصدرًا للمتابعة.</string>
+    <string name="audio_fallback">لغة الصوت الاحتياطية</string>
+    <string name="audio_fallback_hint">مع خيار لغتي أولًا، يحاول Alder تشغيل لغتك المفضلة ثم اللغة الاحتياطية ثم الإنجليزية. اختر إيقاف لاستخدام لغتك المفضلة فقط.</string>
+    <string name="failure_preferred_audio">لا يوجد مسار صوتي مدعوم بلغتك المفضلة</string>
+    <string name="failure_advice_preferred_audio">اختر مصدرًا يوفر لغة الصوت التي تفضلها.</string>
+    <string name="list_added_on">تاريخ الإضافة %1$s</string>
 </resources>

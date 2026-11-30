@@ -1,7 +1,6 @@
 package dev.alder
 
 import android.app.Activity
-import android.content.Intent
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -24,7 +23,6 @@ import android.graphics.drawable.LayerDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -80,7 +78,7 @@ internal val GPU_BITMAP: Bitmap.Config = if (android.os.Build.VERSION.SDK_INT >=
 internal fun Bitmap.onGpu() = android.os.Build.VERSION.SDK_INT >= 26 && config == Bitmap.Config.HARDWARE
 /** This picture moved to GPU memory (Android 8+), the original recycled; older Android keeps it as it is. */
 internal fun Bitmap.toGpu(): Bitmap =
-    if (android.os.Build.VERSION.SDK_INT >= 26) copy(Bitmap.Config.HARDWARE, false).also { recycle() } else this
+    if (android.os.Build.VERSION.SDK_INT >= 26) copy(Bitmap.Config.HARDWARE, false)?.also { recycle() } ?: this else this
 
 /**
  * A [w] x [h] copy of [src]'s pixels, or null. Decoded art is often a hardware bitmap, which can't be read: scaling
@@ -103,21 +101,17 @@ internal fun brightLeft(pixels: IntArray, width: Int): Boolean {
     return luminance / (left * (pixels.size / width) * 255) > 0.5
 }
 
-/**
- * Back/forward swipe history shared by every screen. A screen finished by Back is remembered here so a forward swipe
- * (right margin, leftwards) can reopen it; a fresh screen — one not reopened that way — starts a new branch and drops
- * whatever was ahead. Held in memory only, so it resets when the process is killed.
- */
-internal object Nav {
-    const val EXTRA_FORWARD = "dev.alder.forward"
-    val forward = java.util.ArrayDeque<Intent>()
-}
-
 /** What every screen shares: the signed-in account, background work, and the few view helpers the plain UI uses. */
 abstract class Screen : Activity() {
     protected val main = Handler(Looper.getMainLooper())
     /** The Stremio account of the profile in use. */
     protected val authKey: String? get() = Profiles.active(this)?.authKey
+
+    // Compat nav hooks: upstream refactored navigation, but our activities still override these. Kept as no-ops so
+    // subclasses compile; the bottom nav is driven by upstream's own mechanism where present.
+    protected open val showsBackArrow: Boolean get() = true
+    protected open val navTab: String? get() = null
+    protected fun selectNavTab(id: String?) {}
 
     /** The Settings › Text and poster size this screen was built with; a different one rebuilds it (see onResume). */
     private var builtScale = 1f
@@ -137,185 +131,12 @@ abstract class Screen : Activity() {
             if (lang.isNotEmpty()) { config.setLocale(locale); changed = true }
         }
         builtScale = Settings.uiScale(newBase)
-        val zoom = if (Handheld.isHandheld(newBase) && android.content.res.Resources.getSystem().configuration.smallestScreenWidthDp < 600) handheldZoom else 1f
-        Handheld.zoom = zoom
-        Handheld.layoutFor(newBase)
-        // A phone or tablet fits the TV's 960 x 540 dp layouts to its own screen first (see Handheld).
-        val baseDpi = if (Handheld.isHandheld(newBase)) Handheld.fittedDpi(newBase) else config.densityDpi
-        if (baseDpi != config.densityDpi || builtScale != 1f || zoom != 1f) { config.densityDpi = (baseDpi * builtScale * zoom).toInt(); changed = true }
-        // A phone keeps at least this text scale, so Alder reads the way it was tuned (the system font can stay at its
-        // default; a larger system font is still honoured). TVs are untouched, where the type is sized for the screen.
-        if (Handheld.isHandheld(newBase)) {
-            val bakedFontScale = 1.3f
-            if (config.fontScale < bakedFontScale) { config.fontScale = bakedFontScale; changed = true }
-        }
+        if (builtScale != 1f) { config.densityDpi = (config.densityDpi * builtScale).toInt(); changed = true }
         super.attachBaseContext(if (changed) newBase.createConfigurationContext(config) else newBase)
     }
 
-    /** How much bigger than the fitted size a phone draws this screen (the player: its controls were too small). */
-    protected open val handheldZoom: Float get() = 1f
-
-    /** Whether a phone shows a back arrow over this screen. Home is the root, where Back leaves Alder. */
-    protected open val showsBackArrow: Boolean get() = true
-
-    /** The phone's back arrow when this screen has one; the player shows and hides it with its controls. */
-    protected var backArrowView: View? = null
-
-    /**
-     * Whether a horizontal swipe in the left/right screen margin navigates Back or Forward on this screen. Off for the
-     * player, where a sideways drag seeks or changes the volume, and for anything that owns its own horizontal drags.
-     */
-    protected open val swipeNav: Boolean get() = true
-
-    // The margin the current gesture began in: 0 none, 1 left (Back), 2 right (Forward).
-    private var swipeEdge = 0
-    private var swipeX = 0f
-    private var swipeY = 0f
-    private var swipeActive = false
-    private val handheldDevice by lazy { Handheld.isHandheld(this) }
-
-    /** True when the arrow starts out of sight (the player). */
-    protected open val arrowStartsHidden: Boolean get() = false
-
-    /** What the arrow does. Back, unless a screen knows better. */
-    protected open fun arrowBack() = pressBack()
-
-    /** Whether a phone keeps this screen clear of the status bar, navigation bar and camera cutout. */
-    protected open val padsSystemBars: Boolean get() = true
-
-    /** The tab this screen lights in the bottom bar (home, search, library, settings), or null for no bar. Upright phones only. */
-    protected open val navTab: String? get() = null
-
-    private var navBar: BottomNav? = null
-
-    /** Moves the bottom bar's light, when the screen's page changes without a new screen (Home's tabs). */
-    protected fun selectNavTab(id: String?) { navBar?.select(id) }
-
-    /** Opens this screen's profile menu (the avatar moved out of the top bar into the bottom bar). */
-    protected open fun openProfile() {
-        startActivity(Intent(this, ProfilesActivity::class.java).putExtra("pick", true))
-    }
-
-    private fun navigateTo(id: String) {
-        val here = navTab ?: ""
-        when (id) {
-            "home", "library" -> startActivity(Intent(this, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("page", if (id == "library") "My Alder" else "Home"))
-            "search" -> if (here != "search") { startActivity(Intent(this, SearchActivity::class.java)); if (this !is MainActivity) finish() }
-            "settings" -> if (here != "settings") { startActivity(Intent(this, SettingsActivity::class.java)); if (this !is MainActivity) finish() }
-            "profile" -> openProfile()
-        }
-    }
-
-    /** On a phone every screen sits in [Handheld.wrap]: clear of the system bars, with a back arrow. TVs are untouched. */
-    override fun setContentView(view: View) {
-        if (Handheld.isTv(this)) super.setContentView(view)
-        else {
-            val bar = if (navTab != null && Handheld.isPhone(this)) BottomNav(this, ::navigateTo).also { it.select(navTab); navBar = it } else null
-            super.setContentView(Handheld.wrap(this, view, showsBackArrow, padsSystemBars, arrowStartsHidden, bar, { backArrowView = it }) { arrowBack() })
-        }
-    }
-
-    /**
-     * Back, as the key press every screen below already handles (the player and its panels, the guide, the picker's
-     * PIN steps). Android 16 stops sending that key to apps that target it and calls a back callback instead, and a
-     * phone's back arrow has no key to send, so both come here.
-     */
-    internal fun pressBack() {
-        val now = android.os.SystemClock.uptimeMillis()
-        dispatchKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK, 0))
-        dispatchKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK, 0))
-    }
-
-    /**
-     * A horizontal swipe that begins in the left or right screen margin navigates Back or Forward, like a browser. The
-     * margins are thin and the top and bottom strips are left out (the back arrow, the tab bar, the system bars), so a
-     * drag on a poster row or the scrollable description — which starts well inside the screen and mostly runs
-     * vertically — is left to the content. It needs a clear sideways pull, so a wander while scrolling never navigates.
-     */
-    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (!swipeNav || !handheldDevice) return super.dispatchTouchEvent(ev)
-        val density = resources.displayMetrics.density
-        val w = resources.displayMetrics.widthPixels.toFloat()
-        val h = resources.displayMetrics.heightPixels.toFloat()
-        val edge = 24f * density
-        val topGuard = 80f * density
-        val bottomGuard = 24f * density
-        val slop = 16f * density
-        val commit = 72f * density
-        when (ev.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                swipeX = ev.x
-                swipeY = ev.y
-                swipeActive = false
-                swipeEdge = when {
-                    ev.y < topGuard || ev.y > h - bottomGuard -> 0
-                    ev.x <= edge -> 1
-                    ev.x >= w - edge -> 2
-                    else -> 0
-                }
-                // Let the arrow, the tab bar and the content see the down; watch for a sideways pull from the margin.
-                return super.dispatchTouchEvent(ev)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (swipeEdge != 0) {
-                    val dx = ev.x - swipeX
-                    val dy = ev.y - swipeY
-                    if (!swipeActive && kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) swipeActive = true
-                    if (swipeActive) return true // take the gesture over so the content doesn't scroll under it
-                }
-                return super.dispatchTouchEvent(ev)
-            }
-            MotionEvent.ACTION_UP -> {
-                if (swipeActive && swipeEdge != 0) {
-                    val dx = ev.x - swipeX
-                    val forward = swipeEdge == 2
-                    swipeActive = false
-                    swipeEdge = 0
-                    if (kotlin.math.abs(dx) >= commit && (if (forward) dx < 0 else dx > 0)) {
-                        if (forward) navigateForward() else arrowBack()
-                    }
-                    return true
-                }
-                return super.dispatchTouchEvent(ev)
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                swipeActive = false
-                swipeEdge = 0
-            }
-        }
-        return super.dispatchTouchEvent(ev)
-    }
-
-    /** Reopens the screen last left by Back, if any. */
-    private fun navigateForward() {
-        val entry = Nav.forward.pollLast() ?: return
-        startActivity(Intent(entry).putExtra(Nav.EXTRA_FORWARD, true))
-    }
-
-    /**
-     * Whether this screen stays upright on a phone, as Netflix, Prime Video and Disney+ keep their browsing screens: the
-     * TV layouts squeezed into a landscape phone make text and buttons tiny, while the upright form has its own
-     * layouts and the bottom bar. Tablets and unfolded foldables (600 dp or wider) still turn. The player turns
-     * sideways by itself, and the see-through source list must not ask for an orientation (Android 8.0 refuses it).
-     */
-    protected open val staysUprightOnPhone: Boolean get() = true
-
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        // Forward history: a screen reopened by a forward swipe keeps what's still ahead; any other fresh screen
-        // (including the first, and a tab switch) is a new branch, so the forward list starts over.
-        if (intent?.getBooleanExtra(Nav.EXTRA_FORWARD, false) == true) intent?.removeExtra(Nav.EXTRA_FORWARD)
-        else Nav.forward.clear()
-        if (staysUprightOnPhone && Handheld.isHandheld(this) &&
-            android.content.res.Resources.getSystem().configuration.smallestScreenWidthDp < 600) {
-            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                android.window.OnBackInvokedCallback { pressBack() })
-        }
         if (Http.saved != null) return
         // Pictures load many at a time from a few hosts: keep enough connections open to reuse (Android keeps 5).
         System.setProperty("http.maxConnections", "16")
@@ -326,21 +147,45 @@ abstract class Screen : Activity() {
     }
 
     override fun onDestroy() {
-        // Remember this screen for a forward swipe: it is being dismissed by Back (finishing), not by the app closing.
-        // The player opts out (swipeNav false) — a forward swipe must not restart the film.
-        if (isFinishing && swipeNav && handheldDevice) Nav.forward.addLast(Intent(intent))
+        phoneEntry?.close()
+        phoneEntry = null
+        frostHosts.clear()
         main.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
+    /**
+     * Downloads [release] and hands it to Android's installer. Alder closes to be replaced and doesn't open again by
+     * itself, so the viewer is told first. Without permission to install apps, Android's page for it opens, and the
+     * install goes on when the viewer comes back with it allowed; a TV without that page gets the steps instead.
+     */
+    protected fun installUpdate(release: Updates.Release) {
+        if (!Updates.canInstall(this)) {
+            pendingInstall = release
+            if (!Updates.askToInstall(this)) {
+                pendingInstall = null
+                choose(getString(R.string.updates_allow_title), listOf(getString(R.string.action_ok)),
+                    getString(R.string.updates_allow_steps)) {}
+            }
+            return
+        }
+        android.widget.Toast.makeText(this, getString(R.string.updates_downloading, release.version),
+            android.widget.Toast.LENGTH_LONG).show()
+        background({ Updates.install(applicationContext, release) }) { r ->
+            if (r.isFailure) choose(getString(R.string.updates_download_failed), listOf(getString(R.string.action_ok)),
+                getString(R.string.updates_download_failed_desc)) {}
+        }
+    }
+
+    // An update waiting on the TV's permission to install apps: it goes on when the viewer comes back with it allowed.
+    private var pendingInstall: Updates.Release? = null
+
     override fun onResume() {
         super.onResume()
-        // The side margin, grid columns, control heights and text boost are shared by every screen. The player is always
-        // landscape, so opening it left its numbers behind: Home, held upright, then built My List with a TV's six
-        // columns. Each screen puts its own back when it comes to the front.
-        Handheld.zoom = if (Handheld.isHandheld(this) && android.content.res.Resources.getSystem().configuration.smallestScreenWidthDp < 600) handheldZoom else 1f
-        Handheld.layoutFor(this)
         if (Settings.uiScale(this) != builtScale) return recreate() // the size changed while this screen was behind
+        val release = pendingInstall ?: return
+        pendingInstall = null
+        if (Updates.canInstall(this)) installUpdate(release)
     }
 
     /** Runs [work] off the main thread and hands its result back on it, unless the screen is gone. */
@@ -358,11 +203,11 @@ abstract class Screen : Activity() {
     internal fun text(value: String, sp: Float, bold: Boolean = false, color: Int = TEXT, serif: Boolean = false) =
         TextView(this).apply {
             text = value
-            textSize = sp * Handheld.textBoost
+            textSize = sp
             setTextColor(color)
             typeface = if (serif) fonts.serif else if (bold) fonts.semiBold else fonts.medium
             LEADING[sp]?.let { lead ->
-                val want = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, lead * Handheld.textBoost, resources.displayMetrics)
+                val want = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, lead, resources.displayMetrics)
                 setLineSpacing(want - paint.getFontMetricsInt(null), 1f)
             }
         }
@@ -510,7 +355,7 @@ abstract class Screen : Activity() {
      * Compact 38 dp glass circle button for secondary title actions (+, ✓, ↺, ⓘ, trailer).
      * Focus brightens the glass face and icon without outlines or rings; [onFocus] lets the caller show a label below.
      */
-    internal fun iconButton(
+    fun iconButton(
         symbol: String,
         description: String,
         iconRes: Int = 0,
@@ -598,7 +443,6 @@ abstract class Screen : Activity() {
         includeFontPadding = false
         contentDescription = description
         isFocusable = true
-        pressable()
         background = glass(ICON_BUTTON_H / 2)
         setOnFocusChangeListener { v, has ->
             v.background = glass(ICON_BUTTON_H / 2, has)
@@ -613,7 +457,6 @@ abstract class Screen : Activity() {
     /** The warm-white primary action; focus lifts and grows it with a centered tungsten glow. */
     protected fun pill(label: String, icon: Int = 0): TextView = text(label, SMALL, bold = true).apply {
         isFocusable = true
-        pressable()
         gravity = Gravity.CENTER_VERTICAL
         minHeight = dp(BUTTON_H)
         setPadding(dp(if (icon != 0) 14 else 16), 0, dp(16), 0)
@@ -692,7 +535,6 @@ abstract class Screen : Activity() {
     protected fun chip(label: String, selected: Boolean = false) = text(label, SMALL).apply {
         select(label, selected)
         isFocusable = true
-        pressable()
         gravity = Gravity.CENTER
         minHeight = dp(CHIP_H)
         setPadding(dp(16), 0, dp(16), 0)
@@ -757,9 +599,8 @@ abstract class Screen : Activity() {
     protected fun brand(size: Float = WORDMARK) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         val mark = (size * 1.3f).toInt() // the mark's art fills about two thirds of its square
-        val name = Branding.name(context)
         addView(ImageView(context).apply { setImageResource(R.drawable.ic_alder_mark) }, LinearLayout.LayoutParams(dp(mark), dp(mark)))
-        addView(text(name, size, serif = true).onArt(), wrap().apply { marginStart = dp(4) })
+        addView(text("Alder", size, serif = true).onArt(), wrap().apply { marginStart = dp(4) })
     }
 
     /** The source's tag beside a rating ("IMDb", "Letterboxd"), as tall as the letters. */
@@ -791,7 +632,7 @@ abstract class Screen : Activity() {
             textSize = BODY
             setSingleLine()
             setText(initial)
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI // no full-screen keyboard when held sideways
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
             background = glass(8)
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
@@ -809,21 +650,18 @@ abstract class Screen : Activity() {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         })
         dialog.show()
-        dialog.window?.apply {
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); setLayout(minOf(dp(400), resources.displayMetrics.widthPixels - dp(2 * 16)), -2); setDimAmount(0.6f)
-            if (Handheld.isHandheld(this@Screen)) setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
-        }
+        dialog.window?.apply { setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); setLayout(dp(400), -2); setDimAmount(0.6f) }
         field.setOnEditorActionListener { _, _, _ -> finish(); true }
         field.requestFocus()
     }
+
+    private var phoneEntry: PhoneEntry? = null
 
     /**
      * Text too long for a remote (an API key), sent from a phone: a QR opens a one-box page served by the TV itself on
      * the home network (PhoneEntry). "Type it instead" falls back to [askText], as does a TV with no network address.
      */
     protected fun askOnPhone(title: Int, initial: String = "", done: (String) -> Unit) {
-        // On a phone this device is the phone: type the key here (paste works), no QR round trip.
-        if (Handheld.isHandheld(this)) return askText(title, R.string.action_ok, initial = initial, done = done)
         val dialog = android.app.Dialog(this).apply { requestWindowFeature(android.view.Window.FEATURE_NO_TITLE) }
         val entry = runCatching {
             PhoneEntry({ saved ->
@@ -832,8 +670,14 @@ abstract class Screen : Activity() {
             }) { typed -> main.post { if (dialog.isShowing) dialog.dismiss(); done(typed) } }
         }.getOrNull()
         val url = entry?.url ?: run { entry?.close(); return askText(title, R.string.action_ok, initial = initial, done = done) }
+        phoneEntry?.close()
+        phoneEntry = entry
         val back = currentFocus // the row that opened it, so the remote stays there when the phone sends the text
-        dialog.setOnDismissListener { entry.close(); back?.requestFocus() }
+        dialog.setOnDismissListener {
+            if (phoneEntry === entry) phoneEntry = null
+            entry.close()
+            back?.requestFocus()
+        }
         val typeInstead = pill(R.string.phone_entry_type).apply {
             setOnClickListener { dialog.dismiss(); askText(title, R.string.action_ok, initial = initial, done = done) }
         }
@@ -856,7 +700,7 @@ abstract class Screen : Activity() {
             background = glassOver(this, 14)
         })
         dialog.show()
-        dialog.window?.apply { setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); setLayout(minOf(dp(420), resources.displayMetrics.widthPixels - dp(2 * 16)), -2); setDimAmount(0.6f) }
+        dialog.window?.apply { setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); setLayout(dp(420), -2); setDimAmount(0.6f) }
         typeInstead.requestFocus()
     }
 
@@ -916,10 +760,7 @@ abstract class Screen : Activity() {
         return veil to label
     }
 
-    /**
-     * Touch feedback for a phone: the view shrinks a little (and dims, unless [dim] is false) while a finger is on it,
-     * then returns to the size and alpha it had. The listener answers false, so taps and long presses still work.
-     */
+    /** Press feedback for handheld touch screens (scale + dim on touch-down). No-op on TV. */
     internal fun View.pressable(dim: Boolean = true) {
         if (!Handheld.isHandheld(context)) return
         var restAlpha = 1f
@@ -940,7 +781,6 @@ abstract class Screen : Activity() {
 
     /** One list-row focus treatment across settings, episodes, sources and menus. */
     protected fun View.rowFocus(radiusDp: Int = 8, rest: () -> android.graphics.drawable.Drawable? = { null }, also: (Boolean) -> Unit = {}) {
-        pressable()
         isFocusable = true
         background = rest()
         setOnFocusChangeListener { v, has ->
@@ -963,10 +803,11 @@ abstract class Screen : Activity() {
     /** The screen's art, behind its glass: what [glassOver] frosts. Screens with art behind them name it. */
     protected open val backdrop: ImageView? get() = null
 
+    private class FrostHost(val view: View, var attached: Boolean = view.isAttachedToWindow)
     private var frostSource: Bitmap? = null
     private var frostFor: Bitmap? = null
     private var frostBitmap: Bitmap? = null
-    private val frostHosts = mutableListOf<View>()
+    private val frostHosts = mutableListOf<FrostHost>()
 
     /**
      * Frosted glass, as the episode list draws it: the art behind, blurred, seen through a rounded pane under the
@@ -977,13 +818,28 @@ abstract class Screen : Activity() {
     protected fun glassOver(host: View, radiusDp: Int, shade: Float = 0f, keepPrevious: Boolean = true): Drawable {
         // No art to frost (Settings): the glass sits on the base colour, so a dialog doesn't show the rows under it.
         val behind = backdrop ?: return LayerDrawable(arrayOf(rounded(BASE, radiusDp), glass(radiusDp)))
-        frostHosts += host
+        frostHosts.removeAll { it.attached && !it.view.isAttachedToWindow }
+        if (frostHosts.none { it.view === host }) {
+            val entry = FrostHost(host)
+            frostHosts += entry
+            host.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    entry.attached = true
+                    if (frostHosts.none { it === entry }) frostHosts += entry
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    frostHosts.remove(entry)
+                }
+            })
+        }
         return Frost(host, behind, dp(radiusDp).toFloat(), shade, keepPrevious)
     }
 
     /** The art behind changed: glass redraws with the new picture once it's blurred. */
     protected fun refrost() {
-        frostHosts.forEach { it.invalidate() }
+        frostHosts.removeAll { it.attached && !it.view.isAttachedToWindow }
+        frostHosts.toList().forEach { if (it.view.isAttachedToWindow) it.view.invalidate() }
         updateWindowShade()
     }
 
@@ -1066,118 +922,6 @@ abstract class Screen : Activity() {
     protected fun isInside(v: View, parent: View): Boolean = generateSequence(v) { it.parent as? View }.any { it === parent }
 
     /**
-     * A round 44 dp close button for a sheet or panel on a phone (touch only: a remote already has Back, so it takes
-     * no focus). [onClose] is what Back would do there.
-     */
-    protected fun closeButton(onClose: () -> Unit): ImageView = ImageView(this).apply {
-        setImageResource(R.drawable.ic_close)
-        setColorFilter(TEXT_2)
-        scaleType = ImageView.ScaleType.CENTER_INSIDE
-        setPadding(dp(12), dp(12), dp(12), dp(12))
-        isFocusable = false
-        contentDescription = getString(R.string.action_cancel)
-        setOnClickListener { onClose() }
-    }
-
-    /** [card] with a [closeButton] over its top corner on a phone; a TV gets [card] unchanged. */
-    protected fun withClose(card: View, onClose: () -> Unit): View {
-        if (!Handheld.isHandheld(this)) return card
-        card.setPaddingRelative(card.paddingStart, card.paddingTop, card.paddingEnd + dp(30), card.paddingBottom)
-        return FrameLayout(this).apply {
-            addView(card, FrameLayout.LayoutParams(-1, -2))
-            addView(closeButton(onClose), FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END))
-        }
-    }
-
-    /** A small text link that opens [url] in a browser or mail app (a paywall's terms, privacy or support). */
-    protected fun linkText(label: String, url: String): TextView = text(label, SMALL, color = TUNGSTEN).onArt().apply {
-        isFocusable = true
-        setOnClickListener { runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }
-    }
-
-    /**
-     * The paywall: an account without an active subscription sees the plans and a "Pay on web" link instead of the
-     * film. Closing it leaves the player (there is nothing to play); paying opens the address in a browser, where the
-     * payment is linked to this same account.
-     */
-    protected fun upgradeDialog(status: Stremio.BillingStatus) {
-        // Count this toward the upgrade funnel (how many saw the paywall, and what share later converted).
-        authKey?.let { key -> background({ Stremio.reportActivity(key, 0, "", "", "", false, false, null, null, event = "upgrade_shown") }) {} }
-        val dialog = android.app.Dialog(this).apply { requestWindowFeature(android.view.Window.FEATURE_NO_TITLE) }
-        val head = LinearLayout(this).apply { gravity = Gravity.TOP }
-        head.addView(column(Gravity.START,
-            text(R.string.upgrade_title, BODY, bold = true),
-            text(R.string.upgrade_message, SMALL, color = TEXT_2).marginTop(6)), LinearLayout.LayoutParams(0, -2, 1f))
-        if (Handheld.isHandheld(this)) head.addView(closeButton { dialog.dismiss(); finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
-
-        val actions = LinearLayout(this).apply { gravity = Gravity.END }
-        if (status.webUrl != null)
-            actions.addView(pill(R.string.upgrade_pay_web).apply {
-                setOnClickListener {
-                    val key = authKey ?: return@setOnClickListener
-                    isEnabled = false
-                    // Ask the server for a checkout session (linked to this account) and open it; the auth key never
-                    // enters the browser URL. With payments not set up yet, say so instead of opening a dead page.
-                    background({ runCatching { Stremio.billingCheckout(key, status.plans.firstOrNull()?.id) }.getOrNull() }) { r ->
-                        if (isFinishing || isDestroyed) return@background
-                        isEnabled = true
-                        val url = r.getOrNull()
-                        if (url != null) runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
-                        else choose(getString(R.string.upgrade_unavailable), listOf(getString(R.string.action_ok))) {}
-                    }
-                }
-            })
-        else
-            actions.addView(pill(R.string.action_ok).apply { setOnClickListener { dialog.dismiss(); finish() } })
-
-        val content = column(Gravity.START).apply {
-            setPadding(dp(24), dp(22), dp(24), dp(20))
-            background = glassOver(this, 16, shade = FROST_DENSE)
-            addView(head, LinearLayout.LayoutParams(-1, -2))
-            // Operator's tagline, right under the paywall heading (only when they set one).
-            Branding.tagline(this@Screen).takeIf { it.isNotBlank() }?.let {
-                addView(text(it, SMALL, color = TEXT_2).marginTop(6), LinearLayout.LayoutParams(-1, -2))
-            }
-            status.plans.forEach { plan ->
-                val row = LinearLayout(this@Screen).apply { gravity = Gravity.CENTER_VERTICAL }
-                row.addView(text(plan.name, BODY, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
-                if (plan.priceLabel.isNotBlank()) row.addView(text(plan.priceLabel, SMALL, color = TEXT_2), wrap())
-                addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            }
-            addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
-            // Operator's terms and privacy links (only the ones they set on the server).
-            val linkViews = mutableListOf<View>()
-            Branding.termsUrl(this@Screen)?.let { linkViews += linkText(getString(R.string.upgrade_terms), it) }
-            Branding.privacyUrl(this@Screen)?.let { linkViews += linkText(getString(R.string.upgrade_privacy), it) }
-            if (linkViews.isNotEmpty()) {
-                val links = LinearLayout(this@Screen).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    linkViews.forEachIndexed { i, v ->
-                        if (i > 0) addView(text("  ·  ", SMALL, color = TEXT_3))
-                        addView(v)
-                    }
-                }
-                addView(links, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
-            }
-            // Operator's support email for blocked viewers: tap to write to it.
-            Branding.supportEmail(this@Screen).takeIf { it.isNotBlank() }?.let { email ->
-                addView(linkText(email, "mailto:$email"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-            }
-        }
-        dialog.setContentView(content)
-        dialog.setCancelable(true)
-        dialog.setCanceledOnTouchOutside(false)
-        dialog.setOnCancelListener { finish() } // Back on a remote closes the player too
-        dialog.window?.apply {
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
-            setLayout(minOf(dp(420), resources.displayMetrics.widthPixels - dp(2 * 16)), -2)
-            setDimAmount(0.7f)
-        }
-        dialog.show()
-        (actions.getChildAt(0) as? View)?.requestFocus()
-    }
-
-    /**
      * A short list to pick from (a menu, a genre, a yes or no), on glass with tungsten focus, in
      * place of Android's grey dialog. [checked] gets a tick (the choice in use); the remote starts on [focus].
      */
@@ -1185,30 +929,10 @@ abstract class Screen : Activity() {
                          focus: Int = maxOf(checked, 0), widthDp: Int = if (items.size > 8) 300 else 340,
                          pick: (Int) -> Unit) {
         val dialog = android.app.Dialog(this).apply { requestWindowFeature(android.view.Window.FEATURE_NO_TITLE) }
-        dialog.setCancelable(true)
-        dialog.setCanceledOnTouchOutside(true)
-        renderChoose(dialog, title, items, message, checked, focus, widthDp, pick = pick)
-        dialog.show()
-    }
-
-    /**
-     * Builds a choose-style list into an existing [dialog] — used by [choose] and by a screen that keeps one dialog open
-     * and swaps its content, so a modal can stay up through interactions instead of closing and reopening. When
-     * [dismissOnPick] is false the dialog stays open after a row is tapped (the caller re-renders); [onClose] overrides
-     * the top close button's action (defaults to dismissing the dialog).
-     */
-    protected fun renderChoose(dialog: android.app.Dialog, title: String, items: List<String>, message: String? = null,
-                               checked: Int = -1, focus: Int = maxOf(checked, 0),
-                               widthDp: Int = if (items.size > 8) 300 else 340, dismissOnPick: Boolean = true,
-                               onClose: (() -> Unit)? = null, pick: (Int) -> Unit) {
         val list = column(Gravity.START).apply { setPadding(dp(12), dp(14), dp(12), dp(14)) }
         val words = column(Gravity.START, text(title, BODY, bold = true)).apply { setPadding(dp(16), 0, dp(16), dp(10)) }
         message?.let { words.addView(text(it, SMALL, color = TEXT_2).marginTop(6)) }
-        // A phone has no Back key: a list of choices gets a close button (an OK-only message already has its button).
-        val head = LinearLayout(this).apply { gravity = Gravity.TOP }
-        head.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
-        if (Handheld.isHandheld(this) && items.size > 1) head.addView(closeButton { onClose?.invoke() ?: dialog.dismiss() }, LinearLayout.LayoutParams(dp(44), dp(44)))
-        list.addView(head, LinearLayout.LayoutParams(-1, -2))
+        list.addView(words, LinearLayout.LayoutParams(-1, -2))
         val rows = items.mapIndexed { i, label ->
             text(label, BODY).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -1220,7 +944,7 @@ abstract class Screen : Activity() {
                     }, null)
                 }
                 rowFocus()
-                setOnClickListener { if (dismissOnPick) dialog.dismiss(); pick(i) }
+                setOnClickListener { dialog.dismiss(); pick(i) }
                 list.addView(this, LinearLayout.LayoutParams(-1, -2))
             }
         }
@@ -1239,240 +963,301 @@ abstract class Screen : Activity() {
         })
         dialog.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
-            setLayout(minOf(dp(widthDp), resources.displayMetrics.widthPixels - dp(2 * 16)), -2) // a long list of names needs less width
+            setLayout(dp(widthDp), -2) // a long list of names needs less width
             setDimAmount(0.6f)
         }
-        // Focus once the row is attached: the dialog may be shown just after this (a fresh choose) or already be up
-        // (a persistent dialog swapping content), so deferring covers both.
-        rows.getOrNull(focus)?.let { row -> row.post { if (dialog.isShowing) row.requestFocus() } }
+        dialog.show()
+        rows.getOrNull(focus)?.requestFocus()
     }
 
     /** Highlights come from CHANGELOG.md; the full release notes remain one remote action away. */
     protected fun whatsNew(version: String = Updates.mine(this), quiet: Boolean = false) {
-        val changes = runCatching { assets.open("CHANGELOG.md").bufferedReader().use { it.readText() } }.getOrNull()
-            ?.let { text -> changesFor(text, version).ifEmpty { changesFor(text, "Unreleased") } }.orEmpty()
+        val changelog = runCatching { assets.open("CHANGELOG.md").bufferedReader().use { it.readText() } }.getOrDefault("")
+        val debug = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+        val preview = if (debug) changesFor(changelog, "Unreleased") else emptyList()
+        val changes = preview.ifEmpty { changesFor(changelog, version) }.ifEmpty { changesFor(changelog, "Unreleased") }
         if (changes.isEmpty()) {
             if (!quiet) choose(getString(R.string.whats_new), listOf(getString(R.string.action_ok)),
                 getString(R.string.whats_new_no_notes, version)) {}
             return
         }
+
         val dialog = android.app.Dialog(this).apply { requestWindowFeature(android.view.Window.FEATURE_NO_TITLE) }
         val highlights = showcaseHighlights(changes)
-
+        val highlightsName = getString(R.string.whats_new_highlights_short)
         val metrics = resources.displayMetrics
-        val dialogW = minOf(dp(1060), (metrics.widthPixels * 0.88f).toInt())
-        val dialogH = minOf(dp(620), (metrics.heightPixels * 0.84f).toInt())
 
-        val root = FrameLayout(this).apply {
-            background = glassOver(this, 16, shade = FROST_DENSE)
-            outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: android.graphics.Outline) =
-                    outline.setRoundRect(0, 0, view.width, view.height, dp(16).toFloat())
+        fun panel(radius: Int, first: Int, last: Int, edge: Int) =
+            GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(first, last)).apply {
+                cornerRadius = dp(radius).toFloat()
+                setStroke(dp(1), edge)
             }
-            clipToOutline = true
-        }
 
-        val columns = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(28), dp(24), dp(28), dp(24))
-            clipChildren = false
-            clipToPadding = false
+        val root = column(Gravity.START).apply {
+            setPadding(dp(44), dp(24), dp(44), dp(27))
         }
-        root.addView(columns, FrameLayout.LayoutParams(-1, -1))
-
-        // The selected change stays in view while the remote moves through the list.
-        val left = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
-        }
-        columns.addView(left, LinearLayout.LayoutParams(0, -1, 0.58f))
-
         val header = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(brand(WORDMARK))
-            addView(tag(getString(R.string.whats_new_version, version), TUNGSTEN).apply {
-                layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(10) }
+            addView(View(context).apply { setBackgroundColor(0x50DFB886) }, LinearLayout.LayoutParams(dp(1), dp(25)).apply {
+                marginStart = dp(12)
+                marginEnd = dp(14)
             })
+            addView(text(R.string.whats_new, BODY, bold = true))
+            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            val label = if (preview.isNotEmpty()) getString(R.string.whats_new_preview)
+                else getString(R.string.whats_new_version, version)
+            addView(text(label, SMALL, color = TUNGSTEN))
         }
-        left.addView(header)
-
-        val heroScroll = android.widget.ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-        }
-        val heroContent = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(24), dp(16), dp(16))
-        }
-        val categoryTag = caps(R.string.whats_new_group, TUNGSTEN)
-        val titleView = text("", SERIF_TITLE, serif = true).apply {
-            setLineSpacing(dp(2).toFloat(), 1f)
-        }
-        val descView = text("", BODY, color = TEXT).apply {
-            setLineSpacing(dp(4).toFloat(), 1f)
-        }
-        heroContent.addView(categoryTag)
-        heroContent.addView(titleView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
-        heroContent.addView(descView, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
-        heroScroll.addView(heroContent)
-        left.addView(heroScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
-        val gotIt = pill(R.string.action_got_it).apply {
-            id = View.generateViewId()
-            setOnClickListener { dialog.dismiss() }
-        }
-        val buttons = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            addView(gotIt)
-        }
-        left.addView(buttons, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(12) })
-
-        val divider = View(this).apply {
-            setBackgroundColor(GLASS_EDGE)
-        }
-        columns.addView(divider, LinearLayout.LayoutParams(dp(1), -1).apply {
-            marginStart = dp(24)
-            marginEnd = dp(24)
+        root.addView(header, LinearLayout.LayoutParams(-1, dp(34)))
+        root.addView(View(this).apply { setBackgroundColor(0x40DFB886) }, LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(4)
+            bottomMargin = dp(14)
         })
 
-        val right = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val page = LinearLayout(this)
+        root.addView(page, LinearLayout.LayoutParams(-1, 0, 1f))
+        val left = column(Gravity.START)
+        val detailScroll = android.widget.ScrollView(this).apply {
+            isFocusable = false
+            isVerticalScrollBarEnabled = false
+            addView(left, FrameLayout.LayoutParams(-1, -2))
+        }
+        page.addView(detailScroll, LinearLayout.LayoutParams(0, -1, 1.94f))
+
+        val titleView = text("", 34f, serif = true).apply { includeFontPadding = false }
+        val caption = text("", BODY, color = TEXT_2)
+        val summary = text("", 16f, color = TEXT_2).apply {
+            setPadding(dp(12), 0, 0, 0)
+            background = LayerDrawable(arrayOf(rounded(0xA9EAC68C.toInt(), 0))).apply {
+                setLayerGravity(0, Gravity.START or Gravity.FILL_VERTICAL)
+                setLayerWidth(0, dp(1))
+            }
+        }
+        val pathView = text("", SMALL, color = TEXT_2).apply {
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = panel(7, 0xFF2C221B.toInt(), 0xFF271E18.toInt(), 0x48DFB886)
+        }
+
+        var hero = true
+        val picture = object : ImageView(this) {
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                val width = MeasureSpec.getSize(widthSpec)
+                val art = drawable
+                val height = if (art == null || art.intrinsicWidth <= 0) 0
+                    else (width.toFloat() * art.intrinsicHeight / art.intrinsicWidth).toInt()
+                setMeasuredDimension(width, minOf(height, (metrics.heightPixels * if (hero) 0.59f else 0.30f).toInt()))
+            }
+        }.apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = rounded(0xFF120E0B.toInt(), 7)
+            clipToOutline = true
+        }
+        val frame = FrameLayout(this).apply {
+            background = panel(10, 0xFF31271F.toInt(), 0xFF241C16.toInt(), 0x7AD9B889)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            addView(picture, FrameLayout.LayoutParams(-1, -2))
+        }
+        val handoff = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+            background = panel(10, 0xFF342820.toInt(), 0xFF2C221C.toInt(), 0x60DFB886)
+        }
+        fun detail(view: View, top: Int, width: Int = -1) =
+            left.addView(view, LinearLayout.LayoutParams(width, -2).apply { topMargin = dp(top) })
+        detail(titleView, 0)
+        detail(summary, 12)
+        detail(frame, 12)
+        detail(handoff, 16)
+        detail(caption, 10)
+        detail(pathView, 16, -2)
+
+        val right = column(Gravity.START).apply {
             clipChildren = true
-            clipToPadding = true
+            background = panel(10, 0xFF30251F.toInt(), 0xFF241C18.toInt(), 0x42DFB886)
+            setPadding(dp(11), dp(10), dp(11), dp(8))
         }
-        columns.addView(right, LinearLayout.LayoutParams(0, -1, 0.42f))
-        if (Handheld.narrow(this)) { // upright there is no room for two columns: the story over the list
-            columns.orientation = LinearLayout.VERTICAL
-            (left.layoutParams as LinearLayout.LayoutParams).apply { width = -1; height = 0 }
-            (divider.layoutParams as LinearLayout.LayoutParams).apply { width = -1; height = dp(1); marginStart = 0; marginEnd = 0; topMargin = dp(12); bottomMargin = dp(12) }
-            (right.layoutParams as LinearLayout.LayoutParams).apply { width = -1; height = 0 }
-        }
-
-        val listHeader = caps(plural(R.plurals.whats_new_highlights, highlights.size), TUNGSTEN)
-        right.addView(listHeader)
-
+        page.addView(right, LinearLayout.LayoutParams(0, -1, 1f).apply { marginStart = dp(30) })
         val listScroll = android.widget.ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            clipChildren = true
-            clipToPadding = true
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(12))
         }
-        val entriesColumn = column(Gravity.START)
-        listScroll.addView(entriesColumn, FrameLayout.LayoutParams(-1, -2))
-        right.addView(listScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(10) })
-
-        val keyHints = LinearLayout(this).apply {
+        val list = column(Gravity.START).apply {
+            clipChildren = true
+            setPadding(0, 0, 0, dp(6))
+        }
+        listScroll.addView(list, FrameLayout.LayoutParams(-1, -2))
+        right.addView(listScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        right.addView(View(this).apply { setBackgroundColor(0x40DFB886) }, LinearLayout.LayoutParams(-1, dp(1)))
+        val gotIt = pill(R.string.action_got_it).apply { setOnClickListener { dialog.dismiss() } }
+        val hints = LinearLayout(this).apply {
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
             addView(keyHint("↑ ↓", getString(R.string.key_browse)))
+            addView(keyHint(getString(R.string.key_back), getString(R.string.key_exit)), LinearLayout.LayoutParams(-2, -2).apply {
+                marginStart = dp(8)
+            })
         }
-        val backHint = keyHint(getString(R.string.key_back), getString(R.string.key_exit)).apply {
-            layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(12) }
+        right.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(gotIt)
+            addView(hints, LinearLayout.LayoutParams(0, -2, 1f))
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(7) })
+        // Long translated hints may need the width beneath the button at Large text size.
+        right.addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
+            if (r - l == oldR - oldL) return@addOnLayoutChangeListener
+            hints.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            gotIt.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+            val stacked = hints.measuredWidth + gotIt.measuredWidth > r - l - right.paddingStart - right.paddingEnd
+            val footer = hints.parent as LinearLayout
+            footer.orientation = if (stacked) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            hints.layoutParams = if (stacked) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(0, -2, 1f)
         }
-        keyHints.addView(backHint)
-        if (Handheld.isHandheld(this)) keyHints.visibility = View.GONE // remote key hints mean nothing on a phone
-        right.addView(keyHints, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
 
-        fun updateHero(change: Change, index: Int, total: Int) {
-            val group = (change.group ?: getString(R.string.whats_new_group)).uppercase()
-            categoryTag.text = "✦ $group  ·  ${index + 1} / $total"
-            val displayTitle = change.title.ifEmpty { change.text }
-            titleView.text = displayTitle
-            val desc = change.description.ifEmpty { change.text }
-            descView.text = changeLine(desc)
-            heroScroll.scrollTo(0, 0)
+        val thumbnails = HashMap<String, Bitmap?>()
+        val heroCache = android.util.LruCache<String, Bitmap>(2)
+        fun decode(path: String, sample: Int): Bitmap? = runCatching {
+            assets.open(path).use {
+                android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                })
+            }
+        }.getOrNull()
+
+        fun renderHandoff(example: PlayerExample?) {
+            handoff.visibility = if (example == null) View.GONE else View.VISIBLE
+            handoff.removeAllViews()
+            if (example == null) return
+            fun card() = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = dp(68)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                background = panel(8, 0xFF211914.toInt(), 0xFF1C1511.toInt(), 0x42DFB886)
+            }
+            handoff.addView(card().apply { addView(brand(24f)) }, LinearLayout.LayoutParams(0, -2, 1f))
+            handoff.addView(text(if (handoff.layoutDirection == View.LAYOUT_DIRECTION_RTL) "←" else "→", 27f, color = TUNGSTEN).apply {
+                gravity = Gravity.CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(dp(42), -2))
+            handoff.addView(card().apply {
+                addView(ImageView(context).apply {
+                    setImageBitmap(thumbnails.getOrPut(example.icon) { decode(example.icon, 2) })
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(10) })
+                addView(column(Gravity.START,
+                    text(example.name, 16f, bold = true),
+                    text(R.string.whats_new_example_player, 11f, color = TEXT_2),
+                ), LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(0, -2, 1.15f))
         }
 
-        var firstRow: View? = null
-        var allChangesShown = false
-        fun render(showAll: Boolean) {
-            allChangesShown = showAll
-            val visible = if (showAll) changes else highlights
-            listHeader.text = if (showAll) getString(R.string.whats_new_all, changes.size)
-                else plural(R.plurals.whats_new_highlights, highlights.size)
-            (backHint.getChildAt(1) as TextView).text = getString(if (showAll) R.string.whats_new_highlights_short else R.string.key_exit)
-            entriesColumn.removeAllViews()
-            listScroll.scrollTo(0, 0)
-            firstRow = null
-            var currentGroup: String? = null
-            visible.forEachIndexed { index, change ->
-                if (showAll && change.group != null && change.group != currentGroup) {
-                    currentGroup = change.group
-                    entriesColumn.addView(caps(change.group, TUNGSTEN).apply {
-                        setPadding(dp(10), dp(16), dp(10), dp(4))
-                    })
-                }
-                val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
+        val neutral = 0xFF34271F.toInt()
+        fun show(change: Change) {
+            val title = change.title
+            titleView.text = title.ifEmpty { change.text }
+            titleView.textSize = if (change.image != null) 34f else 40f
+            val artPath = change.image ?: change.detailImage
+            val bitmap = artPath?.let { path ->
+                heroCache.get(path) ?: decode(path, if (change.image != null && metrics.widthPixels <= 1280) 2 else 1)
+                    ?.also { heroCache.put(path, it) }
+            }
+            hero = change.image != null && bitmap != null
+            val accent = if (hero) {
+                change.image?.let { path -> thumbnails.getOrPut(path) { decode(path, 8) } }
+                    ?.let { samplePixels(it, 12, 8) }?.let(::filmGlow)
+            } else null
+            val ambient = accent?.let { color ->
+                Color.rgb((Color.red(color) + 112) / 4, (Color.green(color) + 82) / 4, (Color.blue(color) + 66) / 4)
+            } ?: neutral
+            root.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(ambient, 0xFF140F0D.toInt()))
+            left.setPadding(0, dp(if (hero) 8 else if (bitmap != null || change.player != null) 32 else 56), 0, dp(4))
+            picture.setImageBitmap(bitmap)
+            picture.requestLayout()
+            frame.visibility = if (bitmap == null) View.GONE else View.VISIBLE
+            renderHandoff(change.player)
+            val copy = if (title.isEmpty()) "" else changeLine(change.summary)
+            summary.text = copy
+            caption.text = copy
+            summary.visibility = if (hero || copy.isEmpty()) View.GONE else View.VISIBLE
+            caption.visibility = if (hero && copy.isNotEmpty()) View.VISIBLE else View.GONE
+            val path = change.settingsPath
+            pathView.visibility = if (path == null) View.GONE else View.VISIBLE
+            if (path != null) {
+                val steps = path.split(" → ")
+                pathView.text = changeLine(steps.dropLast(1).joinToString("  ›  ", postfix = "  ›  ") + "**" + steps.last() + "**")
+            }
+            detailScroll.scrollTo(0, 0)
+        }
+
+        var first: View? = null
+        var shown: View? = null
+        fun section(name: String) {
+            if (list.childCount > 0) list.addView(View(this).apply { setBackgroundColor(0x40DFB886) },
+                LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(8); marginStart = dp(6); marginEnd = dp(6) })
+            list.addView(text(name.uppercase(), 10f, bold = true, color = TEXT_2).apply {
+                letterSpacing = 0.09f
+                setPadding(dp(7), dp(8), dp(7), dp(4))
+            })
+        }
+
+        fun row(change: Change, highlighted: Boolean) {
+            val icon = change.player?.icon
+            val thumbnailPath = icon ?: change.image
+            val thumbnail = thumbnailPath?.takeIf { highlighted }?.let { path ->
+                thumbnails.getOrPut(path) { decode(path, if (icon != null) 2 else 8) }
+            }
+            val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 isFocusable = true
-                isFocusableInTouchMode = true
-                id = View.generateViewId()
-                nextFocusLeftId = gotIt.id
-                setPadding(dp(12), dp(9), dp(12), dp(9))
-
-                val dot = View(context).apply {
-                    background = rounded(TUNGSTEN, 3)
-                    visibility = View.INVISIBLE
-                }
-                addView(dot, LinearLayout.LayoutParams(dp(6), dp(6)).apply { marginEnd = dp(10) })
-
-                val rowTitle = change.title.ifEmpty { change.text }
-                val label = text(rowTitle, BODY, color = TEXT_2).apply {
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    includeFontPadding = false
-                }
-                addView(label, LinearLayout.LayoutParams(0, -2, 1f))
-
-                rowFocus(8, rest = { null }) { hasFocus ->
-                    dot.visibility = if (hasFocus) View.VISIBLE else View.INVISIBLE
-                    label.setTextColor(if (hasFocus) TEXT else TEXT_2)
-                    if (hasFocus) {
-                        gotIt.nextFocusRightId = id
-                        updateHero(change, index, visible.size)
-                    }
-                }
-                setOnClickListener { updateHero(change, index, visible.size) }
+                minimumHeight = dp(if (highlighted) 35 else 27)
+                setPadding(dp(7), dp(4), dp(7), dp(4))
             }
-                if (firstRow == null) {
-                    firstRow = row
-                }
-                entriesColumn.addView(row, LinearLayout.LayoutParams(-1, -2))
+            if (thumbnail != null) {
+                row.addView(ImageView(this).apply {
+                    setImageBitmap(thumbnail)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    background = rounded(0xFF241B16.toInt(), 3)
+                    clipToOutline = true
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(41), dp(23)).apply { marginEnd = dp(8) })
             }
-
-            val action = text(if (showAll) getString(R.string.whats_new_back) else plural(R.plurals.whats_new_see_all, changes.size),
-                BODY, color = TUNGSTEN).apply {
-                id = View.generateViewId()
-                isFocusable = true
-                isFocusableInTouchMode = true
-                nextFocusLeftId = gotIt.id
-                setPadding(dp(28), dp(16), dp(12), dp(16))
-                rowFocus(8, rest = { null }) { hasFocus ->
-                    if (hasFocus) gotIt.nextFocusRightId = id
+            val name = text(change.title.ifEmpty { change.text }, 13f, color = TEXT_2)
+            row.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+            val selected = panel(6, 0xFF48372A.toInt(), 0xFF423228.toInt(), 0xCFF3D9B1.toInt())
+            fun activate() {
+                if (shown != row) {
+                    shown?.background = null
+                    shown = row
+                    row.background = selected
+                    show(change)
                 }
-                setOnClickListener { render(!showAll) }
             }
-            entriesColumn.addView(action, LinearLayout.LayoutParams(-1, -2))
-            if (firstRow == null) firstRow = action
-            visible.firstOrNull()?.let { updateHero(it, 0, visible.size) }
-            firstRow?.id?.let { gotIt.nextFocusRightId = it }
-            if (dialog.isShowing) firstRow?.requestFocus()
+            row.setOnFocusChangeListener { _, focused ->
+                name.setTextColor(if (focused) TEXT else TEXT_2)
+                if (focused) activate()
+            }
+            row.setOnClickListener { activate() }
+            list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(2) })
+            if (first == null) first = row
         }
 
-        render(false)
-        dialog.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == android.view.KeyEvent.KEYCODE_BACK && event.action == android.view.KeyEvent.ACTION_UP && allChangesShown) {
-                render(false)
-                true
-            } else false
+        section(highlightsName)
+        highlights.forEach { change -> row(change, true) }
+        var group: String? = null
+        changes.filter { it !in highlights }.forEach { change ->
+            val name = change.group ?: getString(R.string.whats_new_group)
+            if (name != group) { group = name; section(name) }
+            row(change, false)
         }
+
         dialog.setContentView(root)
-        dialog.window?.apply {
-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
-            setLayout(dialogW, dialogH)
-            setDimAmount(0.6f)
-        }
         dialog.show()
-        firstRow?.requestFocus()
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            setLayout(-1, -1)
+        }
+        first?.requestFocus()
     }
 
     /** One glass error card with a plain message and a next action. */
@@ -1499,7 +1284,6 @@ abstract class Screen : Activity() {
 
     companion object {
         private var loadedFonts: Fonts? = null // main thread only
-        /** The side margin; narrower in portrait ([Handheld.layoutFor]). */
         var PAD = 48
         const val TILE_RADIUS = 8
         const val GLASS_INSET = 28 // dp a glass panel sits in from the screen's edges
@@ -1507,10 +1291,8 @@ abstract class Screen : Activity() {
         const val FROST_READING = 0.35f
         const val FROST_DENSE = 0.55f
         var HERO_W = 520 // dp: a title's block on Home and its page, half the screen so the story reads in full lines
-        var BUTTON_H = 34 // dp; the five heights below are raised for touch by [Handheld.layoutFor]
+        var BUTTON_H = 34
         var ICON_BUTTON_H = 38
-        const val SHORT_LIST = 5 // "What's new" entries shown before See all changes
-        const val WHATS_NEW_W = 480 // dp
         var CHIP_H = 24 // the mocks' 46–48 px chips
         const val CARD_GROW = 1.06f
         const val GRID_GROW = 1.05f
@@ -1583,14 +1365,29 @@ abstract class Screen : Activity() {
 }
 
 /** One changelog entry and the "### " heading it sits under (New, Easier to use, Fixes), null above the first. */
-internal class Change(val group: String?, val text: String, val spotlight: Boolean = false) {
+internal class Change(
+    val group: String?,
+    val text: String,
+    val spotlight: Boolean = false,
+    val image: String? = null,
+    val detailImage: String? = null,
+    val player: PlayerExample? = null,
+) {
     /** The bold lead-in title from **Title.**, without markdown marks or trailing period. */
     val title: String get() = Regex("""\*\*(.+?)\*\*""").find(text)?.groupValues?.get(1)?.trimEnd('.').orEmpty()
 
     /** The description after the bold lead-in title, keeping markdown marks for changeLine(). */
     val description: String get() = text.replaceFirst(Regex("""^\s*-\s*"""), "")
         .replaceFirst(Regex("""^\s*\*\*(.+?)\*\*\.?\s*"""), "").trim()
+
+    private val path get() = changeSettingsPath.find(description)
+    val settingsPath: String? get() = path?.groupValues?.get(1)
+    val summary: String get() = path?.let { description.substring(0, it.range.first).trimEnd() } ?: description
 }
+
+internal data class PlayerExample(val name: String, val icon: String)
+
+private val changeSettingsPath = Regex("""(?:^|(?<=\.)\s+)\*\*((?:Settings|Audio & subtitles) → [^*]+)\*\*\.?$""")
 
 /** Spotlight markers set the short first view. Older changelogs fall back to their first seven entries. */
 internal fun showcaseHighlights(changes: List<Change>): List<Change> =
@@ -1602,11 +1399,27 @@ internal fun changesFor(changelog: String, version: String): List<Change> {
     val start = lines.indexOfFirst { it.trim() == "## $version" }.takeIf { it >= 0 } ?: return emptyList()
     var group: String? = null
     var spotlight = false
+    var image: String? = null
+    var detailImage: String? = null
+    var player: PlayerExample? = null
+    val marker = Regex("""^<!--\s*Spotlight\s*(?::\s*(\S+))?\s*-->$""")
+    val detailMarker = Regex("""^<!--\s*Detail:\s*(\S+)\s*-->$""")
+    val playerMarker = Regex("""^<!--\s*Player:\s*(.+?)\s+(\S+)\s*-->$""")
     return lines.drop(start + 1).takeWhile { !it.startsWith("## ") }.mapNotNull { line ->
+        val spot = marker.find(line.trim())
+        val detail = detailMarker.find(line.trim())
+        val example = playerMarker.find(line.trim())
         when {
-            line.startsWith("### ") -> { group = line.removePrefix("### ").trim(); spotlight = false; null }
-            line.trim() == "<!-- Spotlight -->" -> { spotlight = true; null }
-            line.startsWith("- ") -> Change(group, line.removePrefix("- ").trim(), spotlight).also { spotlight = false }
+            line.startsWith("### ") -> {
+                group = line.removePrefix("### ").trim()
+                spotlight = false; image = null; detailImage = null; player = null
+                null
+            }
+            spot != null -> { spotlight = true; image = spot.groupValues[1].ifEmpty { null }; null }
+            detail != null -> { detailImage = detail.groupValues[1]; null }
+            example != null -> { player = PlayerExample(example.groupValues[1], example.groupValues[2]); null }
+            line.startsWith("- ") -> Change(group, line.removePrefix("- ").trim(), spotlight, image, detailImage, player)
+                .also { spotlight = false; image = null; detailImage = null; player = null }
             else -> null
         }
     }

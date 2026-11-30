@@ -23,8 +23,9 @@ object Profiles {
     const val MAX = 5
     val COLORS = intArrayOf(0xFFF3D9B1.toInt(), 0xFFC98E6A.toInt(), 0xFF8FA39A.toInt(), 0xFFA6A2BD.toInt(), 0xFFD3A66B.toInt())
 
-    fun all(context: Context): List<Profile> {
-        val prefs = prefs(context)
+    fun all(context: Context): List<Profile> = readProfiles(prefs(context))
+
+    internal fun readProfiles(prefs: SharedPreferences): List<Profile> {
         migrate(prefs)
         return all(prefs)
     }
@@ -61,6 +62,7 @@ object Profiles {
         val prefs = prefs(context)
         prefs.edit().putString("active", id).apply()
         ProfileSync.changed(prefs)
+        WatchNext.invalidate()
     }
 
     fun add(context: Context, name: String, authKey: String, color: Int = COLORS[0]): Profile {
@@ -83,6 +85,27 @@ object Profiles {
         prefs.edit().remove("shareStreams:$id").remove("signedOut:$id").apply()
         Settings.forget(context, id)
         context.getSharedPreferences("search", Context.MODE_PRIVATE).edit().remove("recent:$id").apply()
+        context.getSharedPreferences("home", Context.MODE_PRIVATE).edit().remove("art:$id").remove("logo:$id").remove("discover:$id").apply()
+        WatchNext.invalidate()
+    }
+
+    internal fun removeFromPrefs(
+        accountPrefs: SharedPreferences,
+        settingsPrefs: SharedPreferences,
+        searchPrefs: SharedPreferences,
+        homePrefs: SharedPreferences,
+        id: String,
+    ) {
+        save(accountPrefs, readProfiles(accountPrefs).filterNot { it.id == id })
+        accountPrefs.edit().apply {
+            if (accountPrefs.getString("active", null) == id) remove("active")
+            remove("shareStreams:$id")
+            remove("signedOut:$id")
+        }.apply()
+        Settings.forgetPrefs(settingsPrefs, id)
+        searchPrefs.edit().remove("recent:$id").apply()
+        homePrefs.edit().remove("art:$id").remove("logo:$id").remove("discover:$id").apply()
+        WatchNext.invalidate()
     }
 
     /**
@@ -91,7 +114,10 @@ object Profiles {
      */
     fun signedOut(context: Context, id: String) = prefs(context).getBoolean("signedOut:$id", false)
 
-    fun markSignedOut(context: Context, id: String) = prefs(context).edit().putBoolean("signedOut:$id", true).apply()
+    fun markSignedOut(context: Context, id: String) {
+        prefs(context).edit().putBoolean("signedOut:$id", true).apply()
+        WatchNext.invalidate()
+    }
 
     /**
      * A household member who is a profile card but whose sign-in this device does not hold yet: the card shows their
@@ -139,6 +165,7 @@ object Profiles {
                 pin = if (clearPin) null else pin ?: it.pin, deleted = false, mod = now
             )
         })
+        if (pin != null) WatchNext.invalidate()
     }
 
     private fun save(prefs: SharedPreferences, list: List<Profile>) {

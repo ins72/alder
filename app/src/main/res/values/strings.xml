@@ -24,18 +24,10 @@
     <string name="whats_new">What\'s new</string>
     <string name="whats_new_no_notes">There are no notes for version %1$s.</string>
     <string name="whats_new_version">Version %1$s</string>
+    <string name="whats_new_preview">Release preview</string>
+    <string name="whats_new_example_player">Example external player</string>
     <string name="whats_new_group">New</string>
-    <plurals name="whats_new_highlights">
-        <item quantity="one">What\'s new · %1$d highlight</item>
-        <item quantity="other">What\'s new · %1$d highlights</item>
-    </plurals>
-    <string name="whats_new_all">All changes (%1$d)</string>
     <string name="whats_new_highlights_short">Highlights</string>
-    <string name="whats_new_back">← Back to highlights</string>
-    <plurals name="whats_new_see_all">
-        <item quantity="one">See %1$d change  →</item>
-        <item quantity="other">See all %1$d changes  →</item>
-    </plurals>
 
     <!-- Home -->
     <string name="tab_home">Home</string>
@@ -263,7 +255,7 @@
     <string name="player_no_other_app">No other video player is on this device. Moviefy plays the video.</string>
     <string name="clear_dialogue_setting_hint">Lifts voices above music and loud effects when using the device\'s speakers.</string>
     <string name="dubbed">Dubbed releases</string>
-    <string name="dubbed_hint">Original first puts dubbed releases last; My language first uses this profile\'s audio language.</string>
+    <string name="dubbed_hint">Original first puts dubbed releases last. My language first uses Alder’s player to check the audio before automatic playback. You can still choose any source.</string>
     <string name="dubbed_original">Original first</string>
     <string name="dubbed_mine">My language first</string>
     <string name="subs_default">Subtitles by default</string>
@@ -292,6 +284,8 @@
     <string name="more_filters_desc">Release groups, codecs, languages and more are set in your streaming add-on in Stremio or at web.stremio.com. Moviefy follows its order.</string>
     <string name="audio_language">Audio language</string>
     <string name="audio_language_hint">The dub to start with when a file has several. Changeable while watching.</string>
+    <string name="audio_fallback">Fallback audio language</string>
+    <string name="audio_fallback_hint">With My language first, Alder tries your chosen language, this fallback, then English. Select Off to use only your chosen language.</string>
     <string name="subtitle_language">Subtitle language</string>
     <string name="subtitle_language_hint">Which subtitles start with the video, and which come first in the list while watching.</string>
     <string name="my_addons">My add-ons</string>
@@ -324,6 +318,10 @@
     <string name="ratings_source">Ratings</string>
     <string name="ratings_source_hint">Choose the ratings on title pages and Home. Letterboxd is for films only and needs an MDBList key. Shows always use IMDb.</string>
     <string name="ratings_both">Both</string>
+    <string name="episode_badges">New episode badges</string>
+    <string name="episode_badges_hint">Choose the number on series posters. Newly aired counts episodes that came out after you last watched. Current season counts the episodes left in the season you watch.</string>
+    <string name="episode_badges_aired">Newly aired</string>
+    <string name="episode_badges_season">Current season</string>
     <string name="mdblist_key">MDBList key</string>
     <string name="mdblist_key_hint">Your free API key from mdblist.com/preferences. Moviefy uses it only to get Letterboxd ratings.</string>
     <string name="key_not_set">Not set</string>
@@ -365,8 +363,8 @@
     <string name="unhide_row_hint">Select a row to put it back.</string>
     <string name="custom">Custom</string>
     <string name="source_choice">Source choice</string>
-    <string name="source_choice_hint">Best picture: full Blu-ray and Dolby Vision first. Balanced: smaller files. Fast start: web releases. Add-on\'s order: follow the add-on.</string>
-    <string name="preset_addon_order">Add-on\'s order</string>
+    <string name="source_choice_hint">Best picture: full Blu-ray and Dolby Vision first. Balanced: smaller files. Fast start: web releases. Any release: the sharpest copy, whatever the release.</string>
+    <string name="preset_addon_order">Any release</string>
     <string name="preset_best_picture">Best picture</string>
     <string name="preset_balanced">Balanced</string>
     <string name="preset_fast_start">Fast start</string>
@@ -402,6 +400,7 @@
         <item quantity="other">%1$d sources</item>
     </plurals>
     <string name="streams_none_playable">No playable sources found.</string>
+    <string name="streams_no_preferred_audio">No sources match your automatic audio languages. Choose a source to continue.</string>
     <string name="streams_all_languages">All languages</string>
     <string name="streams_scan">Scan with your phone to set up %1$s</string>
     <string name="streams_scan_debrid">Add a debrid account there, such as Real-Debrid, and install it again. Then select Try again.</string>
@@ -428,6 +427,8 @@
     <string name="failure_secure">secure connection failed</string>
     <string name="failure_not_sources">not a source list</string>
     <string name="failure_error">error</string>
+    <string name="failure_preferred_audio">no supported track in your preferred audio language</string>
+    <string name="failure_advice_preferred_audio">Choose a source with your audio language.</string>
 
     <!-- Add-ons -->
     <string name="addons_move_or_remove">Move or remove</string>
@@ -634,4 +635,24 @@
     <string name="family_self">You can\'t invite yourself.</string>
     <string name="family_not_allowed">Only the plan owner can do that.</string>
     <string name="family_failed">Couldn\'t update the plan. Please try again.</string>
+    <string name="list_added_on">Added %1$s</string>
+
+    <!-- Upstream update/strings -->    <string name="updates_allow_title">Allow Moviefy to install updates</string>
+    <string name="updates_allow_steps">on Fire TV: Settings › My Fire TV › Developer options › Install unknown apps, then turn on Moviefy. On Google TV: Settings › Apps › Security &amp; restrictions › Unknown sources, then turn on Moviefy. Then select Install again.</string>
+    <string name="updates_downloading">Downloading Moviefy %1$s… Moviefy closes to update. Open it again after.</string>
+    <string name="updates_download_failed">Couldn\'t download the update</string>
+    <string name="updates_download_failed_desc">Check the device\'s connection and try again from Settings › About.</string>
+    <string name="updates_ready">Moviefy %1$s is ready</string>
+    <string name="updates_ready_desc">Install it now? It takes a minute, and your profiles and settings stay.</string>
+    <string name="action_later">Later</string>
+    <string name="action_install">Install</string>
+    <string name="menu_install_update">Install update (%1$s)</string>
+    <string name="home_no_picks">No picks yet. Browse Shows or Movies, or add Watchly in Stremio.</string>
+    <string name="updates">Updates</string>
+    <string name="updates_checking">Checking…</string>
+    <string name="updates_hint">New versions come from Moviefy\'s releases on GitHub.</string>
+    <string name="updates_install">Install %1$s  ›</string>
+    <string name="updates_check_failed">Couldn\'t check · Try again  ›</string>
+    <string name="updates_up_to_date">Up to date</string>
+    <string name="search_popular">Popular</string>
 </resources>

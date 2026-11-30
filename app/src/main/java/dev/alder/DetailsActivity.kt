@@ -1,14 +1,12 @@
 package dev.alder
 
 import android.content.Intent
-import android.graphics.Rect
+import android.content.SharedPreferences
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.GestureDetector
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -38,20 +36,31 @@ internal fun heroCastPreview(allMembers: List<CastMember>, maxCount: Int = 3): L
     return ordered.take(maxCount)
 }
 
+private val dayPattern = Regex("\\d{4}-\\d{2}-\\d{2}")
+
+// Made once per thread, not per episode: building them for every episode of every series in Continue held Home's
+// main thread for 1.5 s at start (SimpleDateFormat isn't thread-safe, so not one shared copy).
+private class EpisodeDates {
+    val utcDay = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false; timeZone = TimeZone.getTimeZone("UTC") }
+    val utcTime = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+    val localDay = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+}
+private val episodeDates = object : ThreadLocal<EpisodeDates>() { override fun initialValue() = EpisodeDates() }
+
 internal fun isEpisodeAired(released: String?, now: Long = System.currentTimeMillis()): Boolean {
     if (released.isNullOrBlank()) return true
-    val day = released.take(10).takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) } ?: return true
-    val source = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false; timeZone = TimeZone.getTimeZone("UTC") }
-    if (runCatching { source.parse(day) }.getOrNull() == null) return true
+    val day = released.take(10).takeIf { it.matches(dayPattern) } ?: return true
+    val f = episodeDates.get()!!
+    if (runCatching { f.utcDay.parse(day) }.getOrNull() == null) return true
 
     if (released.length >= 19 && released.contains('T')) {
-        val iso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
-        val full = runCatching { iso.parse(released.take(19)) }.getOrNull()
+        val full = runCatching { f.utcTime.parse(released.take(19)) }.getOrNull()
         if (full != null && full.time <= now) return true
     }
 
-    val localToday = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
-    val utcToday = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(now))
+    f.localDay.timeZone = TimeZone.getDefault()
+    val localToday = f.localDay.format(Date(now))
+    val utcToday = f.utcDay.format(Date(now))
     return day <= localToday || day <= utcToday
 }
 
@@ -77,6 +86,86 @@ internal fun episodeDate(value: String?, locale: Locale = Locale.getDefault()): 
     val source = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false; timeZone = TimeZone.getTimeZone("UTC") }
     val parsed = runCatching { source.parse(day) }.getOrNull() ?: return null
     return SimpleDateFormat("d MMM yyyy", locale).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(parsed)
+}
+
+internal enum class HeroControlFocus {
+    PLAY,
+    TRAILER,
+    START_OVER,
+    LIST,
+    INFO,
+    CAST,
+}
+
+internal data class HeroFocusState(
+    val control: HeroControlFocus = HeroControlFocus.PLAY,
+    val castIndex: Int = 0,
+)
+
+internal data class DetailsOverlayState(
+    val guideOpen: Boolean = false,
+    val infoOpen: Boolean = false,
+    val similarOpen: Boolean = false,
+    val filmographyOpen: Boolean = false,
+) {
+    val anyOpen: Boolean
+        get() = guideOpen || infoOpen || similarOpen || filmographyOpen
+}
+
+internal enum class FilmographyReturnTarget {
+    LAST_FOCUSED_ACTOR,
+    INFO_OVERLAY,
+    PLAY_BUTTON,
+}
+
+internal fun shouldShowHero(overlays: DetailsOverlayState): Boolean = !overlays.anyOpen
+
+internal fun shouldRefreshHeroOnOverlayClose(
+    heroNeedsRefresh: Boolean,
+    overlays: DetailsOverlayState,
+): Boolean = heroNeedsRefresh && !overlays.anyOpen
+
+internal fun shouldCloseInfoOnRestart(infoOpen: Boolean, filmographyOpen: Boolean): Boolean =
+    infoOpen && !filmographyOpen
+
+internal fun shouldRefreshInfoOnCastLoad(infoOpen: Boolean, filmographyOpen: Boolean): Boolean =
+    infoOpen && !filmographyOpen
+
+internal fun shouldIncludeResumeAtExtra(resumeAt: Long, startOver: Boolean): Boolean =
+    !startOver && resumeAt > 0L
+
+internal fun resolveHeroFocusTarget(
+    saved: HeroFocusState,
+    hasTrailer: Boolean,
+    hasStartOver: Boolean,
+    castCount: Int,
+): HeroFocusState = when (saved.control) {
+    HeroControlFocus.TRAILER -> if (hasTrailer) saved else HeroFocusState(HeroControlFocus.PLAY)
+    HeroControlFocus.START_OVER -> if (hasStartOver) saved else HeroFocusState(HeroControlFocus.PLAY)
+    HeroControlFocus.CAST -> if (castCount > 0) {
+        HeroFocusState(HeroControlFocus.CAST, saved.castIndex.coerceIn(0, castCount - 1))
+    } else {
+        HeroFocusState(HeroControlFocus.PLAY)
+    }
+    HeroControlFocus.PLAY, HeroControlFocus.LIST, HeroControlFocus.INFO -> saved
+}
+
+internal fun resolveFilmographyReturnTarget(
+    actorAttached: Boolean,
+    infoOpen: Boolean,
+): FilmographyReturnTarget = when {
+    actorAttached -> FilmographyReturnTarget.LAST_FOCUSED_ACTOR
+    infoOpen -> FilmographyReturnTarget.INFO_OVERLAY
+    else -> FilmographyReturnTarget.PLAY_BUTTON
+}
+
+internal fun resolveFilmographyHeroFocus(
+    actorAttached: Boolean,
+    castIndex: Int,
+): HeroFocusState = if (actorAttached && castIndex >= 0) {
+    HeroFocusState(HeroControlFocus.CAST, castIndex)
+} else {
+    HeroFocusState(HeroControlFocus.PLAY)
 }
 
 // A title stays in place over its art; episodes and related titles open over the same scene.
@@ -112,10 +201,17 @@ class DetailsActivity : Screen() {
     private lateinit var listButton: TextView
     private lateinit var playButton: TextView
     private lateinit var infoButton: TextView
+    private var trailerButton: TextView? = null
+    private var startOverButton: TextView? = null
     private lateinit var infoOverlay: FrameLayout
     private var guideOpen = false
     private var similarOpen = false
     private var infoOpen = false
+    private var heroNeedsRefresh = false
+
+    private fun overlays() = DetailsOverlayState(guideOpen, infoOpen, similarOpen, filmographyOpen)
+
+    private fun anyOverlayOpen() = overlays().anyOpen
     private val infoCastCards = mutableListOf<View>()
     private var storyScrollView: ScrollView? = null
     private var richCast: List<CastMember> = emptyList()
@@ -132,9 +228,6 @@ class DetailsActivity : Screen() {
     private var trailerRequested = false
     private var certificate: String? = null
     private var certificateRequested = false
-    private var fullDescription: String? = null
-    private var overviewRequested = false
-    private var descScroll: ScrollView? = null
     private var letterboxdScore: String? = null
     private var letterboxdRequested = false
 
@@ -146,10 +239,6 @@ class DetailsActivity : Screen() {
         hero = FrameLayout(this).apply { clipChildren = false }
         root = FrameLayout(this).apply {
             clipChildren = false
-            // A dark filter over the title art: the logo, facts and description then read over any backdrop, bright or busy.
-            addView(View(this@DetailsActivity).apply {
-                background = GradientDrawable().apply { setColor(0x66000000.toInt()) }
-            }, FrameLayout.LayoutParams(-1, -1))
             addView(hero, FrameLayout.LayoutParams(-1, -1))
             addView(TextClock(this@DetailsActivity).apply {
                 format12Hour = "h:mm a"
@@ -157,7 +246,6 @@ class DetailsActivity : Screen() {
                 textSize = SMALL
                 setTextColor(TEXT_2)
                 typeface = text("", SMALL).typeface
-                if (Handheld.isHandheld(this@DetailsActivity)) visibility = View.GONE // the phone's status bar has the time
             }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
                 topMargin = dp(36); rightMargin = dp(PAD)
             })
@@ -167,20 +255,6 @@ class DetailsActivity : Screen() {
             addView(loadingView, FrameLayout.LayoutParams(-1, -1))
         }
         setWindowed(root, heroArt)
-
-        // A deliberate swipe up anywhere on the page (never on the description scroll or the buttons) opens
-        // episodes / "more below" — a second way in besides the label. The listener only runs when no child
-        // consumed the touch, so the description ScrollView and the buttons keep their own gestures.
-        var downY = 0f
-        var fired = false
-        hero.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downY = event.y; fired = false }
-                MotionEvent.ACTION_MOVE -> if (!fired && downY - event.y > dp(120)) { fired = true; openBelow() }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> fired = false
-            }
-            true
-        }
 
         // The art arrives: a touch close, settling back as the page opens (a transform only, no redraw of the art).
         (initialArt ?: poster)?.let { Images.load(it, heroArt, artWidth, urgent = true) {
@@ -199,29 +273,17 @@ class DetailsActivity : Screen() {
             richCast = m.castMembers
             certificate = m.certification ?: certificate
             val wasGuide = guideOpen // fresh details can land while the guide is open: rebuild it open, as onRestart does
-            showHero(m)
+            if (anyOverlayOpen()) heroNeedsRefresh = true else showHero(m)
             if (hasEpisodes(type, m.videos) && m.videos.isNotEmpty()) { buildGuide(m.videos); if (wasGuide) showGuide() }
             if (!hasEpisodes(type, m.videos) && !similarRequested) { similarRequested = true; loadSimilar() }
             loadRichCast()
-            if (!overviewRequested && m.id.startsWith("tt")) {
-                overviewRequested = true
-                background<String?>({ Tmdb.overview(m.id, type) }) { r ->
-                    val full = r.getOrNull()
-                    val current = (fullDescription ?: m.description).orEmpty()
-                    if (!full.isNullOrBlank() && (full.length > current.length || current.trimEnd().endsWith("..."))) {
-                        fullDescription = full
-                        if (!guideOpen && !similarOpen && !filmographyOpen) showHero(meta ?: m)
-                        if (infoOpen) showInfo(focusCast = false)
-                    }
-                }
-            }
             if (!certificateRequested && certificate == null && m.id.startsWith("tt")) {
                 certificateRequested = true
                 background<String?>({ imdbCertificate(m.id) }) { r ->
                     val resolved = r.getOrNull()
                     if (resolved != null && resolved != certificate) {
                         certificate = resolved
-                        if (!guideOpen && !infoOpen && !similarOpen && !filmographyOpen) showHero(meta)
+                        if (anyOverlayOpen()) heroNeedsRefresh = true else showHero(meta)
                     }
                 }
             }
@@ -233,7 +295,7 @@ class DetailsActivity : Screen() {
                     val score = r.getOrNull()
                     if (score != null && score != letterboxdScore) {
                         letterboxdScore = score
-                        if (!guideOpen && !infoOpen && !similarOpen && !filmographyOpen) showHero(meta)
+                        if (anyOverlayOpen()) heroNeedsRefresh = true else showHero(meta)
                     }
                 }
             }
@@ -244,20 +306,27 @@ class DetailsActivity : Screen() {
                     if (resolved.isNotEmpty()) {
                         val hadTrailer = m.trailerStreams.isNotEmpty() || m.trailerYtId != null || imdbTrailers.isNotEmpty()
                         imdbTrailers = resolved
-                        if (!hadTrailer && !guideOpen && !infoOpen && !similarOpen && !filmographyOpen) showHero(meta)
+                        if (!hadTrailer) {
+                            if (anyOverlayOpen()) heroNeedsRefresh = true else showHero(meta)
+                        }
                     }
                 }
             }
         }
         background({
-            (Stremio.savedAddons(key) ?: Stremio.addons(key)).savedMeta(type, metaId) to Stremio.savedLibrary(key)?.firstOrNull { it.optString("_id") == metaId }
+            (Stremio.savedAddons(key) ?: Stremio.addons(key)).savedMeta(type, metaId, episodes = true) to Stremio.savedLibrary(key)?.firstOrNull { it.optString("_id") == metaId }
         }) { result ->
             result.getOrNull()?.let { (saved, libraryItem) ->
-                if (!itemChangedHere && item == null) item = libraryItem
+                if (!itemChangedHere && item == null && libraryItem != null) {
+                    item = libraryItem
+                    if (meta != null) {
+                        if (anyOverlayOpen()) heroNeedsRefresh = true else showHero(meta)
+                    }
+                }
                 if (meta == null) saved?.let(::show)
             }
         }
-        background({ Stremio.addons(key).meta(type, metaId, together = true, reportFailure = true) }) { result ->
+        background({ Stremio.addons(key).meta(type, metaId, together = true, reportFailure = true, episodes = true) }) { result ->
             val fresh = result.getOrNull()
             if (fresh != null) show(fresh)
             else if (meta == null) {
@@ -268,17 +337,91 @@ class DetailsActivity : Screen() {
         }
         background({ Stremio.library(key, listOf(metaId)).firstOrNull() }) { result ->
             if (!itemChangedHere && !savingEdit) {
-                item = result.getOrNull() ?: item
-                if (meta != null) showHero(meta)
+                val loaded = result.getOrNull()
+                if (loaded != null) item = loaded
+                if (meta != null) {
+                    if (anyOverlayOpen()) {
+                        if (loaded != null) heroNeedsRefresh = true
+                    } else {
+                        showHero(meta)
+                    }
+                }
             }
         }
     }
 
     // ---------- title and watch window ----------
 
-    private fun showHero(m: Meta?, failure: Failure? = null) {
+    private fun captureHeroFocus(): HeroFocusState? {
+        val focused = currentFocus ?: return null
+        if (!::hero.isInitialized || !isInside(focused, hero)) return null
+        val castIndex = castChips.indexOfFirst { it === focused || isInside(focused, it) }
+        if (castIndex >= 0) return HeroFocusState(HeroControlFocus.CAST, castIndex)
+        return when {
+            ::playButton.isInitialized && (focused === playButton || isInside(focused, playButton)) ->
+                HeroFocusState(HeroControlFocus.PLAY)
+            trailerButton?.let { focused === it || isInside(focused, it) } == true ->
+                HeroFocusState(HeroControlFocus.TRAILER)
+            startOverButton?.let { focused === it || isInside(focused, it) } == true ->
+                HeroFocusState(HeroControlFocus.START_OVER)
+            ::listButton.isInitialized && (focused === listButton || isInside(focused, listButton)) ->
+                HeroFocusState(HeroControlFocus.LIST)
+            ::infoButton.isInitialized && (focused === infoButton || isInside(focused, infoButton)) ->
+                HeroFocusState(HeroControlFocus.INFO)
+            else -> HeroFocusState(HeroControlFocus.PLAY)
+        }
+    }
+
+    private fun heroFocusView(target: HeroFocusState): View? = when (target.control) {
+        HeroControlFocus.PLAY -> if (::playButton.isInitialized) playButton else null
+        HeroControlFocus.TRAILER -> trailerButton ?: if (::playButton.isInitialized) playButton else null
+        HeroControlFocus.START_OVER -> startOverButton ?: if (::playButton.isInitialized) playButton else null
+        HeroControlFocus.LIST -> if (::listButton.isInitialized) listButton else null
+        HeroControlFocus.INFO -> if (::infoButton.isInitialized) infoButton else null
+        HeroControlFocus.CAST -> castChips.getOrNull(target.castIndex) ?: if (::playButton.isInitialized) playButton else null
+    }
+
+    private fun restoreHeroFocus(target: View?) {
+        if (target == null || anyOverlayOpen()) return
+        if (!hero.isAttachedToWindow || !target.requestFocus()) {
+            target.post { if (!anyOverlayOpen() && target.isAttachedToWindow) target.requestFocus() }
+        }
+    }
+
+    private fun refreshHeroIfNeeded(
+        preferredFocus: HeroControlFocus? = null,
+        preferredCastIndex: Int = 0,
+    ): Boolean {
+        if (!shouldRefreshHeroOnOverlayClose(heroNeedsRefresh, overlays())) return false
+        val currentMeta = meta ?: return false
+        val focusState = preferredFocus?.let { HeroFocusState(it, preferredCastIndex) }
+        showHero(currentMeta, preferredFocus = focusState)
+        return true
+    }
+
+    private fun revealHero(preferredFocus: HeroControlFocus) {
+        if (!shouldShowHero(overlays())) return
+        hero.visibility = View.VISIBLE
+        if (!refreshHeroIfNeeded(preferredFocus)) {
+            when (preferredFocus) {
+                HeroControlFocus.INFO -> if (::infoButton.isInitialized) infoButton.requestFocus()
+                else -> if (::playButton.isInitialized) playButton.requestFocus()
+            }
+        }
+    }
+
+    private fun showHero(
+        m: Meta?,
+        failure: Failure? = null,
+        preferredFocus: HeroFocusState? = null,
+    ) {
+        heroNeedsRefresh = false
+        val savedFocus = preferredFocus ?: captureHeroFocus() ?: HeroFocusState(HeroControlFocus.PLAY)
+        castChips.clear()
+        castStripSlot = null
+        trailerButton = null
+        startOverButton = null
         hero.removeAllViews()
-        descScroll = null
         val title = text(m?.name ?: name, SERIF_HERO, serif = true).onArt().apply {
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.BOTTOM or Gravity.START
             // The box is a fixed height: at large font sizes a two-line name shrinks to fit instead of clipping.
@@ -309,33 +452,13 @@ class DetailsActivity : Screen() {
             val error = failed(failure?.let { failureMessage(R.string.details_load_failed, it) }
                 ?: getString(R.string.details_load_failed)) { recreate() }
             stack.addView(error.marginTop(16))
-            error.post { error.getChildAt(1).requestFocus() }
+            error.post { if (!anyOverlayOpen() && error.isAttachedToWindow) error.getChildAt(1).requestFocus() }
         } else {
             stack.addView(buildMetadataRow(m, detailed = false), wrap().apply { topMargin = dp(12) })
-            val descText = fullDescription ?: m.description
-            descText?.takeIf { it.isNotBlank() }?.let { desc ->
-                val descW = minOf(dp(470), resources.displayMetrics.widthPixels - dp(2 * PAD))
-                // The description scrolls inside a capped box on every screen size (phones and big screens alike): a long
-                // synopsis is read by scrolling the text rather than being cut off at a fixed number of lines.
-                val story = ScrollView(this).apply {
-                    isVerticalScrollBarEnabled = false
-                    isVerticalFadingEdgeEnabled = true
-                    setFadingEdgeLength(dp(20))
-                    isFocusable = true
-                    setPadding(0, dp(6), 0, dp(6))
-                }
-                val descView = text(desc, BODY, color = TEXT).onArt()
-                story.addView(descView)
-                descView.measure(
-                    View.MeasureSpec.makeMeasureSpec(descW, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
-                )
-                // Cap the description box at a share of the screen height (like the hero band): a fixed 210 dp is a small
-                // slice of a tall phone but a huge slab of a landscape screen, so scale it to keep the same proportion.
-                val maxH = (resources.displayMetrics.heightPixels * 0.275f).toInt()
-                val h = minOf(descView.measuredHeight + dp(12), maxH)
-                descScroll = story
-                stack.addView(story, LinearLayout.LayoutParams(descW, h).apply { topMargin = dp(8) })
+            m.description?.takeIf { it.isNotBlank() }?.let {
+                stack.addView(text(it, BODY, color = TEXT).onArt().apply {
+                    maxLines = 3; ellipsize = TextUtils.TruncateAt.END
+                }, LinearLayout.LayoutParams(dp(470), -2).apply { topMargin = dp(8) })
             }
             val initialCast = richCast.ifEmpty {
                 val dirMembers = m.directors.map { CastMember(it, character = getString(R.string.cast_director), role = "director") }
@@ -359,88 +482,21 @@ class DetailsActivity : Screen() {
         if (hasEpisodes || ::similarOverlay.isInitialized) {
             hero.addView(caps(if (hasEpisodes) R.string.details_episodes_below else R.string.details_more_below, TEXT_2).onArt().apply {
                 isFocusable = true
-                setOnClickListener { openBelow() }
+                setOnClickListener { if (hasEpisodes) showGuide() else showSimilar() }
                 rowFocus(rest = { null })
             }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.START).apply {
                 leftMargin = dp(PAD); bottomMargin = dp(28)
             })
         }
-    }
-
-    /** Opens the episodes (or "more below" similar) panel; used by the label, a DPAD-down and a swipe-up. */
-    private fun openBelow(): Boolean {
-        if (infoOpen || similarOpen || filmographyOpen) return false
-        if (episodic) { if (::guide.isInitialized) { showGuide(); return true } }
-        else if (::similarOverlay.isInitialized) { showSimilar(); return true }
-        return false
-    }
-
-    /** A deliberate swipe down on a panel closes it. Scrollable children (episode list, poster rail) consume their own touches first, so they keep scrolling. */
-    private fun attachDismiss(view: View, onClose: () -> Unit) {
-        var downY = 0f
-        var swiped = false
-        view.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { downY = event.y; swiped = false }
-                MotionEvent.ACTION_MOVE -> if (!swiped && event.y - downY > dp(120)) { swiped = true; onClose() }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> swiped = false
-            }
-            true
+        if (m != null) {
+            val resolved = resolveHeroFocusTarget(
+                saved = savedFocus,
+                hasTrailer = trailerButton != null,
+                hasStartOver = startOverButton != null,
+                castCount = castChips.size,
+            )
+            restoreHeroFocus(heroFocusView(resolved))
         }
-    }
-
-    /**
-     * The episode list. On a phone, dragging down while the list is already at the top closes the panel (an
-     * overscroll-to-dismiss); a left/right flick switches season; any other drag scrolls the rows. The touch is
-     * tracked in dispatchTouchEvent so the press is seen even though each row is clickable and would otherwise
-     * swallow it — the close only arms when the list started the gesture at the top (so scrolling back up never
-     * closes it), and a season swipe only fires on a mostly-horizontal flick (so it never fights a vertical scroll).
-     */
-    private inner class EpisodeScroll(
-        context: android.content.Context,
-        private val onClose: () -> Unit,
-        private val onSeasonStep: (Int) -> Unit,
-    ) : ScrollView(context) {
-        private var downY = 0f
-        private var downX = 0f
-        private var armed = false
-        private var closed = false
-
-        override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-            when (ev.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downY = ev.y; downX = ev.x; armed = scrollY == 0; closed = false
-                }
-                MotionEvent.ACTION_MOVE ->
-                    if (armed && !closed && ev.y - downY > dp(160)) {
-                        closed = true
-                        onClose()
-                        return true
-                    }
-                MotionEvent.ACTION_UP -> {
-                    val dx = ev.x - downX
-                    val dy = ev.y - downY
-                    if (!closed && kotlin.math.abs(dx) > dp(90) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5) {
-                        onSeasonStep(if (dx < 0) 1 else -1) // swipe left -> next season, right -> previous
-                        return true
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> closed = false
-            }
-            return super.dispatchTouchEvent(ev)
-        }
-    }
-
-    /** Moves the episode list to the next (step +1) or previous (step -1) season, wrapping nothing; no-op at an end. */
-    private fun changeSeason(step: Int) {
-        val seasons = meta?.videos.orEmpty().map { it.season }.distinct()
-        val idx = seasons.indexOf(selectedSeason)
-        if (idx < 0) return
-        val next = (idx + step).coerceIn(0, seasons.size - 1)
-        if (next == idx) return
-        selectedSeason = seasons[next]
-        fillGuide()
-        seasonButtons[selectedSeason]?.requestFocus()
     }
 
     /** Where you are, then the main action and three small glass controls. */
@@ -479,20 +535,21 @@ class DetailsActivity : Screen() {
             playButton = pill(R.string.action_episodes).apply {
                 setOnClickListener { showGuide() }
             }
-            val trailerButton = if (hasTrailer) iconButton("", getString(R.string.action_trailer), iconRes = R.drawable.ic_trailer) { playTrailer(m) } else null
+            val trailer = if (hasTrailer) iconButton("", getString(R.string.action_trailer), iconRes = R.drawable.ic_trailer) { playTrailer(m) } else null
+            trailerButton = trailer
+            startOverButton = null
             infoButton = iconButton("ⓘ", getString(R.string.action_more_info)) { showInfo() }
-            listButton = listButton()
+            listButton = buildListButton()
             buttonRow = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 clipChildren = false
                 clipToPadding = false
                 addView(playButton, wrap().apply { marginEnd = dp(14) })
-                trailerButton?.let { addView(it, LinearLayout.LayoutParams(dp(ICON_BUTTON_H), dp(ICON_BUTTON_H)).apply { marginEnd = dp(8) }) }
+                trailer?.let { addView(it, LinearLayout.LayoutParams(dp(ICON_BUTTON_H), dp(ICON_BUTTON_H)).apply { marginEnd = dp(8) }) }
                 addView(listButton, LinearLayout.LayoutParams(dp(ICON_BUTTON_H), dp(ICON_BUTTON_H)).apply { marginEnd = dp(8) })
                 addView(infoButton, LinearLayout.LayoutParams(dp(ICON_BUTTON_H), dp(ICON_BUTTON_H)))
             }
-            addActions(stack, buttonRow)
-            playButton.post { if (!guideOpen && !infoOpen && !similarOpen) playButton.requestFocus() }
+            stack.addView(buttonRow, wrap().apply { topMargin = dp(16) })
             return
         }
         val duration = item?.optJSONObject("state")?.optLong("duration") ?: 0L
@@ -511,40 +568,25 @@ class DetailsActivity : Screen() {
             // Held OK: every source, to choose one by hand.
             setOnLongClickListener { openSources(target?.first ?: metaId, startOver = false, pick = true); true }
         }
-        val trailerButton = if (hasTrailer) iconButton("", getString(R.string.action_trailer), iconRes = R.drawable.ic_trailer) { playTrailer(m) } else null
+        val trailer = if (hasTrailer) iconButton("", getString(R.string.action_trailer), iconRes = R.drawable.ic_trailer) { playTrailer(m) } else null
         val startOver = if (resumeAt > 0) iconButton("↺", getString(R.string.action_start_over)) {
             openSources(target?.first ?: metaId, startOver = true)
         } else null
+        trailerButton = trailer
+        startOverButton = startOver
         infoButton = iconButton("ⓘ", getString(R.string.action_more_info)) { showInfo(focusCast = false) }
-        listButton = listButton()
+        listButton = buildListButton()
         buttonRow = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
             addView(playButton, wrap().apply { marginEnd = dp(14) })
-            trailerButton?.let { addView(it, LinearLayout.LayoutParams(dp(ICON_BUTTON_H), dp(ICON_BUTTON_H)).apply { marginEnd = dp(8) }) }
+            trailer?.let { addView(it, LinearLayout.LayoutParams(dp(ICON_BUTTON_H), dp(ICON_BUTTON_H)).apply { marginEnd = dp(8) }) }
             startOver?.let { addView(it, LinearLayout.LayoutParams(dp(ICON_BUTTON_H), dp(ICON_BUTTON_H)).apply { marginEnd = dp(8) }) }
             addView(listButton, LinearLayout.LayoutParams(dp(ICON_BUTTON_H), dp(ICON_BUTTON_H)).apply { marginEnd = dp(8) })
             addView(infoButton, LinearLayout.LayoutParams(dp(ICON_BUTTON_H), dp(ICON_BUTTON_H)))
         }
-        addActions(stack, buttonRow)
-        playButton.post { if (!guideOpen && !infoOpen && !similarOpen && !filmographyOpen) playButton.requestFocus() }
-    }
-
-    /**
-     * Play and the round buttons beside it. Upright, a phone's width fits only Play and two or three of them, so the
-     * round ones take a second line under Play instead of running off the screen's edge.
-     */
-    private fun addActions(stack: LinearLayout, buttonRow: LinearLayout) {
-        if (!Handheld.narrow(this) || buttonRow.childCount <= 3) return stack.addView(buttonRow, wrap().apply { topMargin = dp(16) })
-        val icons = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
-        while (buttonRow.childCount > 1) {
-            val v = buttonRow.getChildAt(1)
-            buttonRow.removeViewAt(1)
-            icons.addView(v)
-        }
         stack.addView(buttonRow, wrap().apply { topMargin = dp(16) })
-        stack.addView(icons, wrap().apply { topMargin = dp(10) })
     }
 
     private fun buildMetadataRow(m: Meta, detailed: Boolean): LinearLayout {
@@ -562,36 +604,6 @@ class DetailsActivity : Screen() {
             listOfNotNull(seasonCount ?: m.runtime)
         }
         val facts = (listOfNotNull(m.year, genreText) + lengthParts).joinToString(DOT)
-        val ratings = shownRatings(Settings.ratings(this@DetailsActivity), m.rating, letterboxdScore)
-        val hasCert = certificate != null
-        // A phone stacks the facts above a second line holding the certificate and the ratings together: one wide row
-        // pushed the IMDb score off the screen's edge. A TV, with room to spare, keeps the single line.
-        if (Handheld.narrow(this)) {
-            return LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
-                if (facts.isNotBlank()) addView(text(facts, SMALL, color = TEXT_2).onArt().apply {
-                    maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-                }, wrap())
-                if (hasCert || ratings.isNotEmpty()) {
-                    val line = LinearLayout(this@DetailsActivity).apply { gravity = Gravity.CENTER_VERTICAL }
-                    certificate?.let { cert ->
-                        line.addView(text(cert, 9.5f, bold = true, color = TEXT_2).apply {
-                            includeFontPadding = false
-                            setLineSpacing(0f, 1f)
-                            setPadding(dp(5), dp(2), dp(5), dp(2))
-                            background = GradientDrawable().apply {
-                                cornerRadius = dp(3).toFloat()
-                                setStroke(dp(1), GLASS_EDGE)
-                            }
-                        })
-                        if (ratings.isNotEmpty()) line.addView(text(DOT, SMALL, color = TEXT_2).onArt().apply { setPadding(dp(6), 0, dp(6), 0) })
-                    }
-                    if (ratings.isNotEmpty()) addRatings(line, ratings, tagSp = 9.5f, firstGap = 0)
-                    addView(line, wrap().apply { topMargin = dp(6) })
-                }
-            }
-        }
         return LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             certificate?.let { cert ->
@@ -611,6 +623,7 @@ class DetailsActivity : Screen() {
                     maxLines = 1; ellipsize = TextUtils.TruncateAt.END
                 })
             }
+            val ratings = shownRatings(Settings.ratings(this@DetailsActivity), m.rating, letterboxdScore)
             if (ratings.isNotEmpty()) {
                 if (facts.isNotBlank() || certificate != null) addView(text(DOT, SMALL, color = TEXT_2).onArt())
                 addRatings(this, ratings, tagSp = 9.5f, firstGap = 0)
@@ -635,17 +648,19 @@ class DetailsActivity : Screen() {
         return video.id to video
     }
 
-    private fun listButton(): TextView {
+    private fun buildListButton(): TextView {
         val inList = Library.inList(item)
-        val desc = bt(if (inList) R.string.action_remove_from_list else R.string.action_add_to_list)
+        val desc = getString(if (inList) R.string.action_remove_from_list else R.string.action_add_to_list)
         return iconButton(if (inList) "✓" else "+", desc, action = ::toggleList)
     }
 
     private fun toggleList() {
+        val profile = Profiles.active(this)?.takeIf { it.authKey == key } ?: return
+        val dates = Library.listDates(this, profile.id)
         val add = !Library.inList(item)
-        editLibrary({ Library.setInList(it, add) }, R.string.list_update_failed) {
+        editLibrary({ Library.setInList(it, add) }, R.string.list_update_failed, listDates = dates) {
             listButton.text = if (add) "✓" else "+"
-            val desc = bt(if (add) R.string.action_remove_from_list else R.string.action_add_to_list)
+            val desc = getString(if (add) R.string.action_remove_from_list else R.string.action_add_to_list)
             listButton.contentDescription = desc
         }
     }
@@ -667,69 +682,50 @@ class DetailsActivity : Screen() {
         val x = dp(PAD)
         val top = dp(128)
         val width = resources.displayMetrics.widthPixels - x * 2
-        // Use the usable height (the root is inset by the phone's status and navigation bars), so the episode list ends
-        // above the navigation bar instead of running under it, where its last row could not be scrolled into view.
-        val usableH = root.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-        val height = usableH - top - dp(27)
+        val height = resources.displayMetrics.heightPixels - top - dp(27)
         val largeText = resources.configuration.fontScale > 1.15f
-        val narrowGuide = Handheld.narrow(this) // upright: the episode list takes the pane, the preview beside it has no room
         guide = FrameLayout(this).apply { visibility = View.GONE }
         guide.addView(View(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(0xD90E0C0A.toInt(), 0x800E0C0A.toInt(), 0x000E0C0A))
         }, FrameLayout.LayoutParams(-1, dp(136), Gravity.TOP))
-        if (Handheld.isHandheld(this)) guide.addView(closeButton { hideGuide() }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(8); rightMargin = dp(PAD / 2)
-        })
         val smallLogo = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_START }
-        val logoX = if (narrowGuide) dp(54) else x // upright: right of the back arrow
         guide.addView(smallLogo, FrameLayout.LayoutParams(dp(150), dp(42)).apply {
-            leftMargin = logoX; topMargin = dp(27)
+            leftMargin = x; topMargin = dp(27)
         })
         val fallback = text(meta?.name ?: name, SERIF_TITLE, serif = true).onArt().apply {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END; visibility = View.GONE
         }
         guide.addView(fallback, FrameLayout.LayoutParams(dp(250), -2).apply {
-            leftMargin = logoX; topMargin = dp(28)
+            leftMargin = x; topMargin = dp(28)
         })
         Images.load(meta?.logo ?: Images.logoFor(metaId), smallLogo, dp(300), urgent = true, failed = {
             smallLogo.visibility = View.GONE; fallback.visibility = View.VISIBLE
         })
 
-        seasonStrip = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; clipChildren = false; clipToPadding = false }
+        seasonStrip = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         // Room around the chips for the focused one to grow into: flush with the strip, its left edge was cut flat.
-        // clipChildren=false lets a focused chip grow past the strip's edge without its top being cut off (phones).
-        val narrowStrip = Handheld.narrow(this)
-        val room = dp(if (narrowStrip) 10 else 8)
+        val room = dp(8)
         guide.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            clipChildren = false
             setPadding(room, room, room, room)
             clipToPadding = false
             addView(seasonStrip)
-        }, FrameLayout.LayoutParams(width + 2 * room, (if (narrowStrip) dp(CHIP_H) else dp(32)) + 2 * room).apply {
-            // A phone's season chips are taller (finger-sized); lift the strip so they still end above the pane.
-            leftMargin = x - room; topMargin = dp(88) - room - dp(minOf(8, maxOf(0, CHIP_H - 36)))
-        })
+        }, FrameLayout.LayoutParams(width + 2 * room, dp(32) + 2 * room).apply { leftMargin = x - room; topMargin = dp(88) - room })
 
         val pane = glassPane()
-        // A little space under the last episode, so the list scrolls the final row clear of the pane's fading edge.
-        guideRows = column(Gravity.START).apply { setPadding(0, 0, 0, dp(28)) }
-        val episodeScroll: ScrollView =
-            if (Handheld.isHandheld(this)) EpisodeScroll(this, { hideGuide() }, { changeSeason(it) }) else ScrollView(this)
-        episodeScroll.apply {
+        guideRows = column(Gravity.START)
+        pane.addView(ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
-            // On a TV the row past the panel's foot fades out instead of running into the edge. A phone keeps every row
-            // crisp, so the last episode is fully seen when the list is scrolled to its end.
-            isVerticalFadingEdgeEnabled = !narrowGuide
-            if (!narrowGuide) setFadingEdgeLength(dp(40))
+            // The row past the panel's foot fades out instead of running into the edge.
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(40))
             addView(guideRows)
-        }
-        pane.addView(episodeScroll, FrameLayout.LayoutParams(if (narrowGuide) width - dp(28) else dp(380), height - dp(28)).apply {
+        }, FrameLayout.LayoutParams(dp(380), height - dp(28)).apply {
             leftMargin = dp(14); topMargin = dp(14)
         })
         val previewX = dp(414)
-        val previewWidth = if (narrowGuide) 1 else width - previewX - dp(14)
+        val previewWidth = width - previewX - dp(14)
         previewImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_CROP
             background = rounded(BASE, 8)
@@ -761,13 +757,10 @@ class DetailsActivity : Screen() {
         pane.addView(previewAbout, FrameLayout.LayoutParams(previewWidth, -2).apply {
             leftMargin = previewX; topMargin = dp(if (largeText) 287 else 278)
         })
-        if (narrowGuide) listOf<View>(previewImage, previewProgress, previewTitle, previewFacts, previewAbout).forEach { it.visibility = View.GONE }
         guide.addView(pane, FrameLayout.LayoutParams(width, height).apply {
             leftMargin = x; topMargin = top
         })
         root.addView(guide, FrameLayout.LayoutParams(-1, -1))
-        // The episode panel closes via the episode list's own overscroll-to-dismiss (EpisodeScroll), not by
-        // dragging the surrounding backdrop — touching outside the list must not dismiss it.
         selectedSeason = playTarget(meta)?.second?.season ?: videos.first().season
         fillGuide()
     }
@@ -788,20 +781,20 @@ class DetailsActivity : Screen() {
                     seasonMenu(season)
                     true
                 }
-                seasonStrip.addView(this, LinearLayout.LayoutParams(-2, dp(CHIP_H)).apply {
+                seasonStrip.addView(this, LinearLayout.LayoutParams(-2, dp(24)).apply {
                     if (seasonStrip.childCount > 0) marginStart = dp(8)
                 })
             }
         }
         guideRows.removeAllViews()
-        // Phone: room at each row's end for a "⋯" button, the touch form of holding the row (kept on every row so the columns line up).
-        val moreW = if (Handheld.isHandheld(this)) dp(minOf(Handheld.designDp(this, 40f), 44)) else 0
         val watched = Library.watched(item, videos)
         val currentId = playTarget(meta)?.first
         episodeRows = videos.filter { it.season == selectedSeason }.map { video ->
             val row = FrameLayout(this).apply { tag = video.id }
-            // Upright phone: a still beside each episode (the mobile pattern), with the title over its status in a column.
-            val narrow = Handheld.narrow(this)
+            val number = text("%02d".format(video.episode), BODY, color = TEXT_3)
+            row.addView(number, FrameLayout.LayoutParams(dp(32), -2, Gravity.CENTER_VERTICAL).apply {
+                leftMargin = dp(12)
+            })
             val resumeAt = item?.let { Library.resumeAt(it, video.id) } ?: 0L
             val duration = item?.optJSONObject("state")?.takeIf { it.text("video_id") == video.id }
                 ?.optLong("duration") ?: 0L
@@ -809,87 +802,21 @@ class DetailsActivity : Screen() {
             val status = when {
                 !aired -> airDay(video.released)?.let { getString(R.string.airs_on, it) }.orEmpty()
                 video.id in watched -> "✓"
-                else -> timeLeft(duration, resumeAt) ?: video.runtime.orEmpty()
+                else -> timeLeft(duration, resumeAt) ?: meta?.runtime.orEmpty()
             }
             val titleColor = when {
                 !aired -> TEXT_3
                 video.id in watched -> TEXT_2
                 else -> TEXT
             }
-            val titleView = text(video.title.ifBlank { getString(R.string.episode_number, video.episode) }, BODY, color = titleColor).apply {
-                maxLines = if (narrow) 2 else 1; ellipsize = TextUtils.TruncateAt.END
-            }
-            val statusView = text(status, SMALL,
-                color = if (!aired) TEXT_3 else if (video.id in watched) TUNGSTEN else TEXT_2)
-            if (narrow) {
-                val thumbW = dp(112)
-                val rowH = dp(74)
-                val dotsW = moreW
-                row.addView(ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    background = rounded(BASE, 6)
-                    clipToOutline = true
-                    val blur = Settings.blurThumbnails(this@DetailsActivity) && video.id !in watched
-                    Images.load(video.thumbnail ?: meta?.background,
-                        this, thumbW, orElse = meta?.background, look = if (blur) Images.blurred else null)
-                }, FrameLayout.LayoutParams(thumbW, thumbW * 9 / 16, Gravity.CENTER_VERTICAL).apply {
-                    leftMargin = dp(12)
-                })
-                // The episode number as a badge on the still's corner, so the list keeps its numbers on a phone.
-                row.addView(text(video.episode.toString(), SMALL, bold = true, color = TEXT).apply {
-                    gravity = Gravity.CENTER
-                    setPadding(dp(5), dp(1), dp(5), dp(1))
-                    background = rounded(0xE6000000.toInt(), 5)
-                }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-                    leftMargin = dp(16); topMargin = dp(4)
-                })
-                val textLeft = dp(12) + thumbW + dp(12)
-                val textCol = column(Gravity.START).apply {
-                    addView(titleView, LinearLayout.LayoutParams(-1, -2))
-                    if (status.isNotEmpty()) addView(statusView.marginTop(2), LinearLayout.LayoutParams(-1, -2))
-                }
-                val textW = resources.displayMetrics.widthPixels - dp(2 * PAD + 28) - textLeft - dp(10) - dotsW
-                row.addView(textCol, FrameLayout.LayoutParams(textW, -2, Gravity.CENTER_VERTICAL).apply { leftMargin = textLeft })
-                row.rowFocus(9) { focused -> if (focused) updatePreview(video) }
-                if (aired) {
-                    row.setOnClickListener {
-                        val next = videos.getOrNull(videos.indexOf(video) + 1)?.id
-                        openSources(video.id, startOver = false, next = next, label = "S${video.season} E${video.episode}")
-                    }
-                    row.setOnLongClickListener { episodeMenu(video); true }
-                    if (dotsW > 0) row.addView(MoreDots(this).apply {
-                        contentDescription = getString(R.string.card_more)
-                        setOnClickListener { episodeMenu(video) }
-                    }, FrameLayout.LayoutParams(dotsW, dotsW, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dp(2) })
-                }
-                guideRows.addView(row, LinearLayout.LayoutParams(-1, rowH))
-                return@map row
-            }
-            val thumbW = dp(76)
-            val rowH = dp(54)
-            row.addView(ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                background = rounded(BASE, 6)
-                clipToOutline = true
-                val blur = Settings.blurThumbnails(this@DetailsActivity) && video.id !in watched
-                Images.load(video.thumbnail ?: meta?.background,
-                    this, thumbW, orElse = meta?.background, look = if (blur) Images.blurred else null)
-            }, FrameLayout.LayoutParams(thumbW, thumbW * 9 / 16, Gravity.CENTER_VERTICAL).apply {
-                leftMargin = dp(10)
-            })
-            // The episode number as a badge on the still's corner, so the list keeps its numbers on a big screen too.
-            row.addView(text(video.episode.toString(), SMALL, bold = true, color = TEXT).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(5), dp(1), dp(5), dp(1))
-                background = rounded(0xE6000000.toInt(), 5)
-            }, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
-                leftMargin = dp(14); topMargin = dp(4)
-            })
-            val textLeft = dp(10) + thumbW + dp(10)
-            row.addView(titleView, FrameLayout.LayoutParams(dp(380) - textLeft - dp(110) - moreW, -2, Gravity.CENTER_VERTICAL).apply { leftMargin = textLeft })
-            if (status.isNotEmpty()) row.addView(statusView.apply { gravity = Gravity.END },
+            row.addView(text(video.title.ifBlank { getString(R.string.episode_number, video.episode) }, BODY,
+                color = titleColor).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END
+            }, FrameLayout.LayoutParams(dp(225), -2, Gravity.CENTER_VERTICAL).apply { leftMargin = dp(46) })
+            if (status.isNotEmpty()) row.addView(text(status, SMALL,
+                color = if (!aired) TEXT_3 else if (video.id in watched) TUNGSTEN else TEXT_2).apply { gravity = Gravity.END },
                 FrameLayout.LayoutParams(dp(98), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply {
-                    rightMargin = dp(12) + moreW
+                    rightMargin = dp(12)
                 })
             row.rowFocus(9) { focused -> if (focused) updatePreview(video) }
             if (aired) {
@@ -901,12 +828,8 @@ class DetailsActivity : Screen() {
                     episodeMenu(video)
                     true
                 }
-                if (moreW > 0) row.addView(MoreDots(this).apply {
-                    contentDescription = getString(R.string.card_more)
-                    setOnClickListener { episodeMenu(video) }
-                }, FrameLayout.LayoutParams(moreW, moreW, Gravity.CENTER_VERTICAL or Gravity.END).apply { rightMargin = dp(2) })
             }
-            guideRows.addView(row, LinearLayout.LayoutParams(-1, rowH))
+            guideRows.addView(row, LinearLayout.LayoutParams(-1, dp(45)))
             row
         }
         videos.firstOrNull { it.id == currentId && it.season == selectedSeason }?.let(::updatePreview)
@@ -917,7 +840,7 @@ class DetailsActivity : Screen() {
         val blur = Settings.blurThumbnails(this) && video.id !in Library.watched(item, meta?.videos.orEmpty())
         Images.load(video.thumbnail, previewImage, dp(870), orElse = meta?.background, look = if (blur) Images.blurred else null)
         previewTitle.text = video.title.ifBlank { getString(R.string.episode_number, video.episode) }
-        previewFacts.text = listOfNotNull("S${video.season} E${video.episode}", video.runtime ?: meta?.runtime,
+        previewFacts.text = listOfNotNull("S${video.season} E${video.episode}", meta?.runtime,
             episodeDate(video.released)).joinToString(DOT)
         previewAbout.text = video.overview.orEmpty()
         previewAbout.visibility = if (video.overview.isNullOrBlank()) View.GONE else View.VISIBLE
@@ -952,18 +875,17 @@ class DetailsActivity : Screen() {
         leftShade(true)
         guide.exit().alpha(0f).translationY(dp(24).toFloat()).withEndAction {
             guide.visibility = View.GONE
-            hero.visibility = View.VISIBLE
-            if (::playButton.isInitialized) playButton.requestFocus()
+            revealHero(HeroControlFocus.PLAY)
         }.start()
     }
 
     private fun editLibrary(change: (JSONObject) -> Unit, title: Int = R.string.library_edit_failed,
-                            previous: Failure? = null, done: () -> Unit) {
+                            previous: Failure? = null, listDates: SharedPreferences? = null, done: () -> Unit) {
         if (savingEdit) return
         savingEdit = true
         val entry = Library.newItem(metaId, type, meta?.name ?: name, meta?.poster ?: poster)
         background({
-            Stremio.editLibrary(key, metaId, entry, change)
+            Stremio.editLibrary(key, metaId, entry, listDates, change)
         }) { result ->
             savingEdit = false
             if (isFinishing) return@background
@@ -975,15 +897,15 @@ class DetailsActivity : Screen() {
             }.onFailure {
                 val failure = failureOf(it)
                 FailureLog.record(FailureLog.Operation.LIBRARY_EDIT, failure)
-                choose(bt(title), listOf(getString(R.string.action_try_again), getString(R.string.action_cancel)),
-                    getString(failure.message)) { choice -> if (choice == 0) editLibrary(change, title, failure, done) }
+                choose(getString(title), listOf(getString(R.string.action_try_again), getString(R.string.action_cancel)),
+                    getString(failure.message)) { choice -> if (choice == 0) editLibrary(change, title, failure, listDates, done) }
             }
         }
     }
 
     private fun refreshAfterEdit(focusEpisodeId: String? = null, focusSeason: Int? = null) {
         fillGuide()
-        meta?.let(::showHero)
+        if (anyOverlayOpen()) heroNeedsRefresh = true else meta?.let(::showHero)
         if (focusEpisodeId != null) {
             val target = (0 until guideRows.childCount).map { guideRows.getChildAt(it) }
                 .firstOrNull { it.tag == focusEpisodeId }
@@ -1138,7 +1060,7 @@ class DetailsActivity : Screen() {
         })
         content.addView(buildMetadataRow(m, detailed = true), wrap().apply { topMargin = dp(8) })
 
-        (fullDescription ?: m.description)?.takeIf { it.isNotBlank() }?.let { desc ->
+        m.description?.takeIf { it.isNotBlank() }?.let { desc ->
             content.addView(caps(R.string.details_the_story, TEXT_2).onArt().marginTop(14))
             val story = ScrollView(this).apply {
                 isVerticalScrollBarEnabled = false
@@ -1152,7 +1074,7 @@ class DetailsActivity : Screen() {
                 addView(text(desc, BODY, color = TEXT).onArt())
             }
             storyScrollView = story
-            content.addView(story, LinearLayout.LayoutParams(dp(HERO_W), if (Handheld.narrow(this)) dp(210) else dp(110)).apply {
+            content.addView(story, LinearLayout.LayoutParams(dp(HERO_W), dp(110)).apply {
                 topMargin = dp(6)
                 leftMargin = -dp(8)
             })
@@ -1283,9 +1205,6 @@ class DetailsActivity : Screen() {
         infoOverlay.addView(content, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.START).apply {
             leftMargin = dp(PAD); rightMargin = dp(PAD); bottomMargin = dp(34)
         })
-        if (Handheld.isHandheld(this)) infoOverlay.addView(closeButton { hideInfo() }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
-            topMargin = dp(8); rightMargin = dp(PAD / 2) // the back arrow keeps the other corner
-        })
         root.addView(infoOverlay, FrameLayout.LayoutParams(-1, -1))
         infoOverlay.alpha = 0f
         infoOverlay.translationY = dp(20).toFloat()
@@ -1316,14 +1235,10 @@ class DetailsActivity : Screen() {
             val closing = infoOverlay
             closing.exit().alpha(0f).translationY(dp(20).toFloat()).withEndAction {
                 root.removeView(closing)
-                if (!infoOpen) {
-                    hero.visibility = View.VISIBLE
-                    infoButton.requestFocus()
-                }
+                revealHero(HeroControlFocus.INFO)
             }.start()
         } else {
-            hero.visibility = View.VISIBLE
-            infoButton.requestFocus()
+            revealHero(HeroControlFocus.INFO)
         }
     }
 
@@ -1343,7 +1258,7 @@ class DetailsActivity : Screen() {
     }
 
     /** Shared poster-row overlay for "More like this" and cast filmography. */
-    private fun buildPosterRowOverlay(heading: String, titles: List<Meta>, onClose: () -> Unit, onFirstCard: (View?) -> Unit): FrameLayout {
+    private fun buildPosterRowOverlay(heading: String, titles: List<Meta>, onFirstCard: (View?) -> Unit): FrameLayout {
         val overlay = FrameLayout(this).apply { visibility = View.GONE }
         overlay.addView(View(this).apply {
             background = GradientDrawable(GradientDrawable.Orientation.BOTTOM_TOP,
@@ -1361,10 +1276,6 @@ class DetailsActivity : Screen() {
             gravity = Gravity.CENTER_VERTICAL
             addView(caps(heading).onArt())
             addView(captionPill, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(14) })
-            if (Handheld.isHandheld(this@DetailsActivity)) { // no Back key: a close button at the row's end
-                addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-                addView(closeButton(onClose), LinearLayout.LayoutParams(dp(44), dp(44)))
-            }
         }
         content.addView(headerRow, LinearLayout.LayoutParams(-1, -2).apply {
             bottomMargin = dp(12)
@@ -1373,16 +1284,15 @@ class DetailsActivity : Screen() {
         overlay.addView(content, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
             leftMargin = dp(PAD); rightMargin = dp(PAD); bottomMargin = dp(38)
         })
-        if (Handheld.isHandheld(this)) attachDismiss(overlay) { onClose() } // tap the backdrop or swipe down closes it
         return overlay
     }
 
     /** Movies reveal one Home-sized poster row without moving the title off the screen. */
     private fun showSimilar(heading: String, titles: List<Meta>) {
         if (::similarOverlay.isInitialized) root.removeView(similarOverlay)
-        similarOverlay = buildPosterRowOverlay(heading, titles, { hideSimilar() }) { similarFirst = it }
+        similarOverlay = buildPosterRowOverlay(heading, titles) { similarFirst = it }
         root.addView(similarOverlay, FrameLayout.LayoutParams(-1, -1))
-        showHero(meta)
+        if (anyOverlayOpen()) heroNeedsRefresh = true else showHero(meta)
     }
 
     private fun addPosterRail(content: LinearLayout, titles: List<Meta>, captionPill: TextView): View? {
@@ -1443,8 +1353,7 @@ class DetailsActivity : Screen() {
         similarOpen = false
         similarOverlay.exit().alpha(0f).translationY(dp(20).toFloat()).withEndAction {
             similarOverlay.visibility = View.GONE
-            hero.visibility = View.VISIBLE
-            playButton.requestFocus()
+            revealHero(HeroControlFocus.PLAY)
         }.start()
     }
 
@@ -1455,24 +1364,40 @@ class DetailsActivity : Screen() {
             val enhanced = result.getOrNull().orEmpty()
             if (enhanced.isNotEmpty()) {
                 richCast = enhanced
-                castStripSlot?.let { slot ->
+                val focused = currentFocus
+                val focusedCastIndex = if (!anyOverlayOpen()) {
+                    focused?.let { v -> castChips.indexOfFirst { it === v || isInside(v, it) } } ?: -1
+                } else -1
+                val slot = castStripSlot
+                if (slot != null) {
                     slot.removeAllViews()
                     buildCastChips(richCast)?.let { slot.addView(it) }
+                } else if (meta != null) {
+                    if (anyOverlayOpen()) heroNeedsRefresh = true else showHero(meta)
                 }
-                if (infoOpen) {
-                    showInfo(focusCast = currentFocus in infoCastCards)
+                if (focusedCastIndex >= 0 && !anyOverlayOpen()) {
+                    val resolved = resolveHeroFocusTarget(
+                        saved = HeroFocusState(HeroControlFocus.CAST, focusedCastIndex),
+                        hasTrailer = trailerButton != null,
+                        hasStartOver = startOverButton != null,
+                        castCount = castChips.size,
+                    )
+                    restoreHeroFocus(heroFocusView(resolved))
+                }
+                if (shouldRefreshInfoOnCastLoad(infoOpen, filmographyOpen)) {
+                    showInfo(focusCast = currentFocus?.let { v -> infoCastCards.any { it === v || isInside(v, it) } } == true)
                 }
             }
         }
     }
 
     private fun buildCastChips(allMembers: List<CastMember>): View? {
+        castChips.clear()
         val members = heroCastPreview(
             allMembers,
             maxCount = if (allMembers.size <= 4 && allMembers.sumOf { it.name.length } <= 52) 4 else 3
         )
         if (members.isEmpty()) return null
-        castChips.clear()
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1632,13 +1557,19 @@ class DetailsActivity : Screen() {
                 val reason = failureOf(error)
                 FailureLog.record(FailureLog.Operation.SEARCH, reason)
                 choose(actor.name, listOf(getString(R.string.action_ok)),
-                    failureMessage(R.string.filmography_failed, reason, advice = false)) { originView.requestFocus() }
+                    failureMessage(R.string.filmography_failed, reason, advice = false)) {
+                    val fallback = if (infoOpen) infoOverlay else if (::playButton.isInitialized) playButton else null
+                    (originView.takeIf { it.isAttachedToWindow } ?: fallback)?.requestFocus()
+                }
                 return@background
             }
             val titles = result.getOrNull().orEmpty()
             if (titles.isEmpty()) {
                 choose(actor.name, listOf(getString(R.string.action_ok)),
-                    getString(R.string.filmography_empty)) { originView.requestFocus() }
+                    getString(R.string.filmography_empty)) {
+                    val fallback = if (infoOpen) infoOverlay else if (::playButton.isInitialized) playButton else null
+                    (originView.takeIf { it.isAttachedToWindow } ?: fallback)?.requestFocus()
+                }
                 return@background
             }
             val heading = if (actor.isDirector) getString(R.string.directed_by, actor.name) else actor.name
@@ -1649,7 +1580,7 @@ class DetailsActivity : Screen() {
 
     private fun buildFilmographyOverlay(heading: String, titles: List<Meta>) {
         if (::filmographyOverlay.isInitialized) root.removeView(filmographyOverlay)
-        filmographyOverlay = buildPosterRowOverlay(heading, titles, { hideFilmography() }) { filmographyFirst = it }
+        filmographyOverlay = buildPosterRowOverlay(heading, titles) { filmographyFirst = it }
         root.addView(filmographyOverlay, FrameLayout.LayoutParams(-1, -1))
     }
 
@@ -1668,6 +1599,15 @@ class DetailsActivity : Screen() {
         filmographyFirst?.requestFocus()
     }
 
+    private fun focusFilmographyReturnTarget(actorAttached: Boolean) {
+        val target = when (resolveFilmographyReturnTarget(actorAttached, infoOpen)) {
+            FilmographyReturnTarget.LAST_FOCUSED_ACTOR -> lastFocusedActor
+            FilmographyReturnTarget.INFO_OVERLAY -> infoOverlay
+            FilmographyReturnTarget.PLAY_BUTTON -> if (::playButton.isInitialized) playButton else null
+        }
+        target?.requestFocus()
+    }
+
     private fun hideFilmography() {
         if (!filmographyOpen) return
         filmographyOpen = false
@@ -1675,10 +1615,16 @@ class DetailsActivity : Screen() {
             filmographyOverlay.visibility = View.GONE
             if (infoOpen) {
                 infoOverlay.visibility = View.VISIBLE
-            } else {
+                focusFilmographyReturnTarget(lastFocusedActor?.isAttachedToWindow == true)
+            } else if (shouldShowHero(overlays())) {
                 hero.visibility = View.VISIBLE
+                val actorAttached = lastFocusedActor?.isAttachedToWindow == true
+                val castIndex = if (actorAttached) castChips.indexOf(lastFocusedActor) else -1
+                val heroFocus = resolveFilmographyHeroFocus(actorAttached, castIndex)
+                if (!refreshHeroIfNeeded(heroFocus.control, heroFocus.castIndex)) {
+                    focusFilmographyReturnTarget(actorAttached)
+                }
             }
-            (lastFocusedActor ?: if (infoOpen) infoOverlay else playButton).requestFocus()
         }.start()
     }
 
@@ -1763,7 +1709,7 @@ class DetailsActivity : Screen() {
             .putExtra("logo", m?.logo).putExtra("still", video?.thumbnail).putExtra("runtime", m?.runtime)
             .putExtra("blurStill", Settings.blurThumbnails(this) && video != null && video.id !in Library.watched(item, m?.videos.orEmpty()))
             .putExtra("episode", video?.let { v -> listOfNotNull("S${v.season} E${v.episode}", v.title.takeIf { it.isNotBlank() }).joinToString("  ·  ") })
-            .putExtra("resumeAt", resumeAt)
+            .apply { if (shouldIncludeResumeAtExtra(resumeAt, startOver)) putExtra("resumeAt", resumeAt) }
 
         if (pick || Settings.alwaysList(this)) {
             startActivity(intent)
@@ -1785,9 +1731,17 @@ class DetailsActivity : Screen() {
             ?: Stremio.savedLibrary(key)?.firstOrNull { it.optString("_id") == metaId } }) { result ->
             item = result.getOrNull() ?: item
             val wasGuide = guideOpen
-            if (infoOpen) { root.removeView(infoOverlay); infoOpen = false; storyScrollView = null }
-            hero.visibility = View.VISIBLE
-            showHero(meta)
+            if (shouldCloseInfoOnRestart(infoOpen, filmographyOpen)) {
+                root.removeView(infoOverlay)
+                infoOpen = false
+                storyScrollView = null
+            }
+            hero.visibility = if (shouldShowHero(overlays())) View.VISIBLE else View.INVISIBLE
+            if (anyOverlayOpen()) {
+                heroNeedsRefresh = true
+            } else {
+                showHero(meta)
+            }
             meta?.videos?.takeIf { episodic && it.isNotEmpty() }?.let(::buildGuide)
             if (wasGuide) showGuide()
         }
@@ -1803,19 +1757,12 @@ class DetailsActivity : Screen() {
                 val focused = currentFocus
                 if (focused in seasonButtons.values) when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_DOWN -> { episodeRows.firstOrNull()?.requestFocus(); return true }
-                    // Up from the first row (the season buttons) closes the guide, mirroring the Down that opened it.
-                    KeyEvent.KEYCODE_DPAD_UP -> { hideGuide(); return true }
+                    KeyEvent.KEYCODE_DPAD_UP -> return true
                 }
                 val at = episodeRows.indexOf(focused)
                 if (at >= 0) when (event.keyCode) {
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> return true
-                    KeyEvent.KEYCODE_DPAD_UP -> if (at == 0) {
-                        // First episode: step up to the season buttons if there are any, otherwise (single season)
-                        // close the guide.
-                        val season = seasonButtons[selectedSeason]
-                        if (season != null) { season.requestFocus(); return true }
-                        hideGuide(); return true
-                    }
+                    KeyEvent.KEYCODE_DPAD_UP -> if (at == 0) { seasonButtons[selectedSeason]?.requestFocus(); return true }
                     KeyEvent.KEYCODE_DPAD_DOWN -> if (at == episodeRows.lastIndex) return true
                 }
             } else if (filmographyOpen && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {

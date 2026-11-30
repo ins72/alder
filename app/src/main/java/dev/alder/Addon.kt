@@ -24,6 +24,10 @@ open class Addon(val descriptor: JSONObject) {
     val official = descriptor.optJSONObject("flags")?.optBoolean("official") == true
     /** Stremio's own that can't be removed (Cinemeta, Local Files); they can still be moved. */
     val locked = descriptor.optJSONObject("flags")?.optBoolean("protected") == true
+    /** Cinemeta speaks only English, so its titles come in the app's language from TMDB; other meta add-ons pick their own. */
+    private val translated get() = id == "com.linvo.cinemeta" && Tmdb.translates
+    private fun List<JSONObject>.inLanguage(offline: Boolean = false, budgetMs: Long = 3_000) =
+        also { if (translated) Tmdb.translateAll(it, offline, budgetMs) }
     val providesStreams: Boolean = manifest.optJSONArray("resources").items().any {
         (it as? String ?: (it as? JSONObject)?.optString("name")) == "stream"
     }
@@ -85,14 +89,14 @@ open class Addon(val descriptor: JSONObject) {
     // Catalogs (one [genre] of them with Stremio's `genre` extra) and details are kept on disk as they arrive; the saved*
     // versions read last time's answer, no network.
     fun catalog(c: Catalog, genre: String? = null, timeoutMs: Int = 20_000): List<Meta> =
-        JSONObject(Http.get(catalogUrl(c, genre), true, timeoutMs, strict = true)).getJSONArray("metas").objects().metas()
+        JSONObject(Http.get(catalogUrl(c, genre), true, timeoutMs, strict = true)).getJSONArray("metas").objects().inLanguage().metas()
 
     /** The titles after the first [skip] (Stremio's paging extra); not kept on disk. */
     fun catalog(c: Catalog, skip: Int): List<Meta> =
-        JSONObject(Http.get(catalogUrl(c, null, skip), strict = true)).getJSONArray("metas").objects().metas()
+        JSONObject(Http.get(catalogUrl(c, null, skip), strict = true)).getJSONArray("metas").objects().inLanguage().metas()
 
     fun savedCatalog(c: Catalog, genre: String? = null): List<Meta>? =
-        Http.savedAnswer(catalogUrl(c, genre))?.let { runCatching { JSONObject(it) }.getOrNull() }?.optJSONArray("metas")?.objects()?.metas()
+        Http.savedAnswer(catalogUrl(c, genre))?.let { runCatching { JSONObject(it) }.getOrNull() }?.optJSONArray("metas")?.objects()?.inLanguage(offline = true)?.metas()
 
     /** /catalog/type/id/genre=Drama&skip=20.json: the catalog's required extras, the [genre] picked, and the page. */
     private fun catalogUrl(c: Catalog, genre: String?, skip: Int = 0): String {
@@ -119,15 +123,17 @@ open class Addon(val descriptor: JSONObject) {
                     c.optJSONArray("extra").objects().none { it.optBoolean("isRequired") && it.optString("name") != "search" }
             }
             .distinctBy { it.optString("type") to it.optString("id") }
+        val deadline = System.currentTimeMillis() + 5_000
         fun fetch(c: JSONObject): List<Meta> {
             val path = url(arrayOf("catalog", c.getString("type"), c.getString("id"))).removeSuffix(".json")
             val searchUrl = "$path/search=${Uri.encode(query)}.json"
             val answer = JSONObject(Http.get(searchUrl, timeoutMs = 5_000, strict = true))
-            return answer.getJSONArray("metas").objects().metas()
+            // Translation waits at most 1.5 s, and never past the search's own deadline: English results beat none.
+            val budget = minOf(1_500L, deadline - System.currentTimeMillis() - 300).coerceAtLeast(0)
+            return answer.getJSONArray("metas").objects().inLanguage(budgetMs = budget).metas()
         }
         val completion = ExecutorCompletionService<Pair<Int, Result<List<Meta>>>>(catalogSearchPool)
         val pending = catalogs.mapIndexed { index, catalog -> completion.submit { index to runCatching { fetch(catalog) } } }
-        val deadline = System.currentTimeMillis() + 5_000
         val answers = mutableListOf<Pair<Int, List<Meta>>>()
         var failure: Throwable? = null
         try {
@@ -144,13 +150,19 @@ open class Addon(val descriptor: JSONObject) {
         return answers.sortedBy { it.first }.flatMap { it.second } to failure
     }
 
-    fun meta(type: String, id: String): Meta? = get(true, "meta", type, id, strict = true).optJSONObject("meta")?.let { meta(it, id) }
+    /** [episodes]: also each episode's name in the app's language, for the title page. */
+    fun meta(type: String, id: String, episodes: Boolean = false): Meta? =
+        get(true, "meta", type, id, strict = true).optJSONObject("meta")?.let { meta(it, id, episodes, offline = false) }
 
-    fun savedMeta(type: String, id: String, maxAgeMs: Long? = null): Meta? =
-        saved("meta", type, id, maxAgeMs = maxAgeMs)?.optJSONObject("meta")?.let { meta(it, id) }
+    fun savedMeta(type: String, id: String, maxAgeMs: Long? = null, episodes: Boolean = false): Meta? =
+        saved("meta", type, id, maxAgeMs = maxAgeMs)?.optJSONObject("meta")?.let { meta(it, id, episodes, offline = true) }
 
     /** Some add-ons leave the title's own id out of its details: it's the one asked for. */
-    private fun meta(json: JSONObject, id: String) = Meta(if (json.text("id") == null) json.put("id", id) else json)
+    private fun meta(json: JSONObject, id: String, episodes: Boolean, offline: Boolean): Meta {
+        val full = if (json.text("id") == null) json.put("id", id) else json
+        if (translated) Tmdb.translate(full, episodes, offline)
+        return Meta(full)
+    }
 
     /** A title-specific catalog, when an installed addon advertises the protocol's required `similar` extra. */
     fun similar(type: String, id: String): List<Meta>? {
@@ -221,9 +233,9 @@ open class Addon(val descriptor: JSONObject) {
  * that waits on the answer: a dead add-on then costs no more than its own wait. Otherwise one at a time, so Home's
  * cards don't ask every add-on for every title.
  */
-fun List<Addon>.meta(type: String, id: String, together: Boolean = false, reportFailure: Boolean = false): Meta? {
+fun List<Addon>.meta(type: String, id: String, together: Boolean = false, reportFailure: Boolean = false, episodes: Boolean = false): Meta? {
     val serving = filter { it.serves("meta", type, id) }
-    fun ask(a: Addon) = runCatching { a.meta(type, id) }
+    fun ask(a: Addon) = runCatching { a.meta(type, id, episodes) }
     val answers = if (!together || serving.size < 2) serving.asSequence().map(::ask)
         else serving.map { a -> metaPool.submit<Result<Meta?>> { ask(a) } }.asSequence().map { it.get() }
     var failure: Throwable? = null
@@ -236,10 +248,12 @@ fun List<Addon>.meta(type: String, id: String, together: Boolean = false, report
 }
 
 /** Last time's details from disk, from the first add-on in the account's order that kept some; no network. */
-fun List<Addon>.savedMeta(type: String, id: String, maxAgeMs: Long? = null): Meta? =
-    filter { it.serves("meta", type, id) }.firstNotNullOfOrNull { runCatching { it.savedMeta(type, id, maxAgeMs) }.getOrNull() }
+fun List<Addon>.savedMeta(type: String, id: String, maxAgeMs: Long? = null, episodes: Boolean = false): Meta? =
+    filter { it.serves("meta", type, id) }.firstNotNullOfOrNull { runCatching { it.savedMeta(type, id, maxAgeMs, episodes) }.getOrNull() }
 
-private val metaPool = java.util.concurrent.Executors.newCachedThreadPool()
+private val metaPool = java.util.concurrent.Executors.newCachedThreadPool { r ->
+    Thread(r, "alder-meta").apply { isDaemon = true }
+}
 
 class Meta(json: JSONObject) {
     val id: String = json.getString("id")
@@ -290,7 +304,7 @@ class Meta(json: JSONObject) {
 }
 
 /** [lang] is what the addon sends: ISO 639-2 ("eng") from OpenSubtitles, sometimes a two-letter code. */
-class Subtitle(val url: String, val lang: String, val addon: String) {
+data class Subtitle(val url: String, val lang: String, val addon: String) {
     val language: String get() = Languages.name(lang)
     val mimeType: String get() = url.substringBefore('?').lowercase().let {
         when {
@@ -466,8 +480,11 @@ class Stream(
     /** The audio languages the names give, as two-letter codes; empty when they give none (see [audioLanguagesIn]). */
     val audioLanguages = audioLanguagesIn(spoken) + taggedLanguages
     /** Whether the names mention this language for the audio ("hindi" for "hi"). */
-    fun mentions(language: String) = language in audioLanguages ||
-        Locale.forLanguageTag(language).getDisplayLanguage(Locale.ENGLISH).lowercase().let { it.length > 2 && it in spoken }
+    fun mentions(language: String): Boolean {
+        val base = Languages.base(language)
+        return language in audioLanguages || base in audioLanguages ||
+            Locale.forLanguageTag(language).getDisplayLanguage(Locale.ENGLISH).lowercase().let { it.length > 2 && it in spoken }
+    }
 
     /** Short tags for the source list: "REMUX · DV · Atmos". */
     val tags get() = listOfNotNull(
@@ -598,7 +615,7 @@ internal fun withoutSubtitleLanguages(text: String): String {
     }
 }
 
-private val subtitleFlags = Regex("\\x{1F4AC}\\x{FE0F}?(?:\\s*(?:[\\x{1F1E6}-\\x{1F1FF}]{2}|\\x{1F3F3}\\x{FE0F}?))*")
+private val subtitleFlags = Regex("\\x{1F4AC}\\x{FE0F}?(?:[\\s/,|·&+-]*(?:[\\x{1F1E6}-\\x{1F1FF}]{2}|\\x{1F3F3}\\x{FE0F}?))*")
 private val subtitlePrefixTags = Regex("(?i)\\b(?:subs?|subtitles?)[ ._:-]+\\p{L}+(?:[ ._,/|&:-]+\\p{L}+)*\\b")
 private val subtitleSuffixTags = Regex("(?i)\\b(\\p{L}+?)[ ._-]?(?:subs?|subtitles?|subbed)\\b")
 
@@ -617,7 +634,7 @@ private val languageWords = mapOf("english" to "en", "eng" to "en", "hindi" to "
     "korean" to "ko", "kor" to "ko", "chinese" to "zh", "mandarin" to "zh", "cantonese" to "zh", "dutch" to "nl",
     // Dutch releases: "NL Gesproken", "100%NL", "NLD", Flemish ("Vlaams"); "NL subs" is taken out first.
     "nl" to "nl", "nld" to "nl", "dut" to "nl", "nederlands" to "nl", "vlaams" to "nl", "flemish" to "nl",
-    "polish" to "pl", "turkish" to "tr", "swedish" to "sv", "danish" to "da", "norwegian" to "no", "finnish" to "fi",
+    "polish" to "pl", "polski" to "pl", "pol" to "pl", "turkish" to "tr", "swedish" to "sv", "danish" to "da", "norwegian" to "no", "finnish" to "fi",
     "greek" to "el", "hebrew" to "he", "arabic" to "ar", "thai" to "th", "vietnamese" to "vi", "indonesian" to "id",
     "ukrainian" to "uk", "czech" to "cs", "hungarian" to "hu", "romanian" to "ro", "persian" to "fa", "urdu" to "ur",
     "bengali" to "bn", "tamil" to "ta", "tam" to "ta", "telugu" to "te", "tel" to "te", "malayalam" to "ml",
