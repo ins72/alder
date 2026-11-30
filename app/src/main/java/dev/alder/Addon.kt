@@ -436,6 +436,9 @@ class Stream(
     fun open(context: android.content.Context, episode: Pair<Int, Int>? = null): Opened =
         torrent?.open(context, filename, episode) ?: Opened(url, headers)
 
+    fun open(context: android.content.Context, episode: Pair<Int, Int>?, canceled: () -> Boolean): Opened =
+        torrent?.open(context, filename, episode, canceled) ?: Opened(url, headers)
+
     /** True when [open] is instant (a link), so the player needn't wait for it on another thread. */
     val opensAtOnce get() = torrent == null
 
