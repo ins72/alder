@@ -436,8 +436,7 @@ class PlayerActivity : Screen() {
     private lateinit var screen: FrameLayout
     private lateinit var pausedShade: View
     // Subtitles from addons (OpenSubtitles): offered in Playback options after the file's own. Picking one reloads the
-    // source from the same second with that file attached, then selects it once its track shows up. If subs arrive
-    // after playback started, they're offered in the menu without reloading the video.
+    // source from the same second with that file attached, then selects it once its track shows up.
     private var addonSubs: List<Subtitle> = emptyList()
     private var refreshOptionsSubtitles: (() -> Unit)? = null
     private var chosenSub: Subtitle? = null
@@ -992,13 +991,13 @@ class PlayerActivity : Screen() {
                 main.postDelayed({ if (!isFinishing && !isDestroyed) askSubs(stream) }, SUB_RETRY_WAIT)
             }
             val exact = addonSubs.firstOrNull { "addon:" + it.url == pickedSub }
-            if (subsAnswered) { // playback already started: make the picked file available without reloading
+            if (subsAnswered) { // playback already started: attach the picked file
                 val late = if (chosenSub == null && subsOn) addonSubs.firstOrNull { Languages.same(it.lang, wantSub) } else null
                 val attach = exact ?: late
-                if (attach != null && chosenSub == null) {
+                if (attach != null && chosenSub == null && prepared) {
                     chosenSub = attach
-                    // Don't reload the video — the subtitle is offered in the options menu for manual selection.
-                    refreshOptionsSubtitles?.invoke()
+                    selectAddonSub = true
+                    load(position(), play = player.playWhenReady)
                 }
                 return@background
             }
