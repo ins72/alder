@@ -247,14 +247,24 @@ class ProfilesActivity : Screen() {
     private fun enter(p: Profile) = withPin(p) { if (Profiles.signedOut(this, p.id)) showSignIn(p.name, p) else openHome(p) }
 
     private fun openHome(profile: Profile) {
+        val previousActiveId = getSharedPreferences("account", MODE_PRIVATE).getString("active", null)
+        WatchNext.invalidate()
         Profiles.setActive(this, profile.id)
+        if (profile.pin != null || previousActiveId != profile.id) clearWatchNextAfterInvalidation()
         val home = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         // Opened from the Google TV home's Continue Watching: Home, with that title's page on top of it.
         // A fresh task, so an app already open in the background doesn't end up with two Homes.
         if (intent.hasExtra("id")) startActivities(arrayOf(home,
                 Intent(intent).setClass(this, DetailsActivity::class.java).setFlags(0)))
         else linkedTitle()?.let { startActivities(arrayOf(home, it)) } ?: startActivity(home)
+        clearWatchNextAfterInvalidation()
         finish()
+    }
+
+    private fun clearWatchNextAfterInvalidation() {
+        val generation = WatchNext.currentGeneration()
+        val appContext = applicationContext
+        pool.execute { WatchNext.clearIfCurrent(appContext, generation) }
     }
 
     /**
@@ -463,7 +473,12 @@ class ProfilesActivity : Screen() {
         askPin(getString(R.string.profiles_choose_pin, p.name), ::showPicker) { first ->
             askPin(getString(R.string.profiles_pin_again), ::showPicker, getString(R.string.profiles_pin_mismatch)) { second ->
                 (second == first).also { same ->
-                    if (same) { Profiles.update(this, p.id, pin = first); showPicker() }
+                    if (same) {
+                        val wasActive = Profiles.active(this)?.id == p.id
+                        Profiles.update(this, p.id, pin = first)
+                        if (wasActive) clearWatchNextAfterInvalidation()
+                        showPicker()
+                    }
                 }
             }
             true
@@ -600,7 +615,9 @@ class ProfilesActivity : Screen() {
         choose(getString(R.string.profiles_remove_title, p.name), listOf(getString(R.string.action_cancel), getString(R.string.action_remove)),
             bt(R.string.profiles_remove_desc, p.name)) { i ->
             if (i == 0) return@choose
+            val wasActive = Profiles.active(this)?.id == p.id
             removeLocally(p)
+            if (wasActive) clearWatchNextAfterInvalidation()
             // If this profile was a member of the owner's household, drop its seat too, so the group stays in step.
             val ownerKey = Profiles.active(this)?.authKey
             background({
@@ -1487,6 +1504,7 @@ class ProfilesActivity : Screen() {
         // best-effort and never blocks going home (no active plan, no free seat, or offline just skips it).
         val color = draftColor
         val profile = Profiles.add(this, name, key, color)
+        if (others.isNotEmpty()) clearWatchNextAfterInvalidation()
         draftName = ""
         draftColor = Profiles.COLORS[0]
         if (ownerKey != null && ownerKey != key) background({ HouseholdLink.linkMember(ownerKey, name, color, key) }) {}
@@ -1552,3 +1570,10 @@ class ProfilesActivity : Screen() {
  */
 internal fun pickerReturnProfile(profiles: List<Profile>, originId: String?): Profile? =
     originId?.let { id -> profiles.firstOrNull { it.id == id && it.pin == null } }
+
+/** True only when the launch intent carries a non-blank String title id for [DetailsActivity]. */
+internal fun hasValidTitleId(intent: Intent?): Boolean =
+    isValidTitleId { intent?.getStringExtra("id") }
+
+internal fun isValidTitleId(readId: () -> String?): Boolean =
+    !runCatching { readId() }.getOrNull().isNullOrBlank()
