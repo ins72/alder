@@ -163,8 +163,6 @@ object StreamsResolver {
                 val brand = internalSourceName(context)
                 var others = 0
                 val keep = best.filter { it.title == brand || others++ < TRY }
-                android.util.Log.i("AlderStreams", "resolved ${best.size} -> keep ${keep.size} (brand=$brand); " +
-                    keep.joinToString(" | ") { "${it.title.replace('\n', ' ')} [${it.height}p ${it.audioLanguages}]" })
                 onReady(keep)
             }
 
