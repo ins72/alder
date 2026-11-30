@@ -12,8 +12,6 @@ interface Cancellable {
     fun cancel()
 }
 
-internal data class PlaybackSource(val stream: Stream, val language: String? = null)
-
 object StreamsResolver {
     const val TRY = 3
 
@@ -28,7 +26,8 @@ object StreamsResolver {
         val file = prefs.getString("file:$videoId", null)
         val binge = metaId?.let { prefs.getString("binge:$it", null) }
         val tv = Device.of(context)
-        return rank(streams, tv, Settings.displayHeight(context), file, binge, maxHeight > 0, preference(context))
+        val preferResolution = Settings.release(context) == "remux" && Settings.hdrPref(context) == "dv"
+        return rank(streams, tv, Settings.displayHeight(context), file, binge, maxHeight > 0, preference(context), preferResolution)
     }
 
     internal fun rank(
@@ -38,7 +37,8 @@ object StreamsResolver {
         file: String?,
         binge: String?,
         lower: Boolean,
-        prefer: (Stream) -> Int
+        prefer: (Stream) -> Int,
+        preferResolution: Boolean
     ): List<Stream> {
         val displayHeight = if (displayOverride > 0) displayOverride else tv.height
         // P2P after every direct or debrid source: peers start slower and can't be checked first.
@@ -52,8 +52,7 @@ object StreamsResolver {
             .thenBy { it.dolbyVisionOnly && !tv.dolbyVision }
             .thenByDescending { it.fit(tv, displayHeight) }
             .thenByDescending(prefer)
-            // Among equally preferred sources, the sharpest picture the TV can show, not the add-on's first.
-            .thenByDescending { if (it.height <= displayHeight) it.height else 0 }
+            .thenByDescending { if (preferResolution && it.height <= displayHeight) it.height else 0 }
             .thenByDescending { if (it.torrent != null) it.seeders ?: 0 else 0 })
     }
 
@@ -92,39 +91,7 @@ object StreamsResolver {
             (Settings.hdr(context) || !s.isHdr) && !s.cam
     }
 
-    internal fun automaticLanguages(context: Context, metaId: String?): List<String> =
-        if (Settings.dub(context) == "mine") languageOrder(Settings.preferredAudio(context, metaId), Settings.fallbackAudio(context))
-        else emptyList()
-
-    internal fun languageOrder(preferred: String, fallback: String): List<String> =
-        if (fallback.isEmpty()) listOf(preferred) else listOf(preferred, fallback, "en").distinctBy(Languages::base)
-
-    internal fun matchesAutomaticLanguage(stream: Stream, language: String): Boolean =
-        Languages.base(language) in stream.audioLanguages ||
-            (Languages.base(language) == "en" && stream.audioLanguages.isEmpty())
-
-    internal fun playbackQueue(ranked: List<Stream>, languages: List<String>): List<PlaybackSource> =
-        if (languages.isEmpty()) ranked.take(TRY).map { PlaybackSource(it) }
-        else languages.flatMap { language ->
-            ranked.filter { matchesAutomaticLanguage(it, language) }.map { PlaybackSource(it, language) }
-        }
-
-    /**
-     * Stream add-ons for [type] and [videoId]: the active profile's [own] add-ons first, then [lent] household
-     * add-ons whose transport URL and id do not match an own add-on so a lender config never shadows own settings.
-     */
-    internal fun mergeStreamAddons(own: List<Addon>, lent: List<Addon>, type: String, videoId: String): List<Addon> {
-        val ownServing = own.filter { it.serves("stream", type, videoId) }
-        val household = lent.filter { it.serves("stream", type, videoId) }.distinctBy { it.id }
-        return ownServing + household.filterNot { h ->
-            ownServing.any {
-                (it.transportUrl.isNotEmpty() && it.transportUrl == h.transportUrl) ||
-                    (it.id.isNotEmpty() && it.id == h.id)
-            }
-        }
-    }
-
-    internal fun resolve(
+    fun resolve(
         context: Context,
         type: String,
         videoId: String,
@@ -134,8 +101,7 @@ object StreamsResolver {
         maxHeight: Int = 0,
         executor: Executor = Screen.pool,
         mainHandler: Handler = Handler(Looper.getMainLooper()),
-        onPreferredReady: (List<PlaybackSource>) -> Unit,
-        onReady: (List<PlaybackSource>) -> Unit,
+        onReady: (List<Stream>) -> Unit,
         onFallback: () -> Unit
     ): Cancellable {
         val key = authKey ?: run {
@@ -145,11 +111,8 @@ object StreamsResolver {
 
         var canceled = false
         var started = false
-        var preferredStarted = false
         var waitingForEarlier = false
         val tv = Device.of(context)
-        val languages = automaticLanguages(context, metaId)
-        val eligible: (Stream) -> Boolean = { it.isVideo && it.playableOn(tv) && wanted(context, it, maxHeight) }
 
         val cancellable = object : Cancellable {
             override fun cancel() {
@@ -168,7 +131,8 @@ object StreamsResolver {
                         (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable }
                     }.getOrDefault(emptyList())
                 }
-                mergeStreamAddons(own, lent, type, videoId)
+                val household = lent.filter { it.serves("stream", type, videoId) }.distinctBy { it.id }
+                household + own.filter { it.serves("stream", type, videoId) }.filterNot { mine -> household.any { it.id == mine.id } }
             }
 
             val addons = res.getOrNull().orEmpty()
@@ -181,21 +145,9 @@ object StreamsResolver {
 
             fun tryStart(allowGaps: Boolean = false) {
                 if (canceled || started) return
-                val pending = answers.any { it == null }
-                val preferredOnly = pending && languages.isNotEmpty()
-                if (preferredOnly && preferredStarted) return
                 val ready = readyStreams(answers, allowGaps)
-                val ranked = rank(context, ready.filter(eligible), videoId, metaId, maxHeight)
-                // A known preferred-language source can start now. Fallbacks wait for every add-on.
-                if (preferredOnly) {
-                    val preferred = playbackQueue(ranked, languages.take(1))
-                    if (preferred.isEmpty()) return
-                    preferredStarted = true
-                    onPreferredReady(preferred)
-                    return
-                }
-                val best = playbackQueue(ranked, languages)
-                if (best.isEmpty() && pending) return
+                val best = rank(context, ready.filter { it.isVideo && it.playableOn(tv) && wanted(context, it, maxHeight) }, videoId, metaId, maxHeight)
+                if (best.isEmpty() && answers.any { it == null }) return
                 if (best.isEmpty()) {
                     started = true
                     onFallback()
@@ -210,9 +162,9 @@ object StreamsResolver {
                 // capped. Playback still starts at the best row and only advances on a real failure.
                 val brand = internalSourceName(context)
                 var others = 0
-                val keep = best.filter { it.stream.title == brand || others++ < TRY }
+                val keep = best.filter { it.title == brand || others++ < TRY }
                 android.util.Log.i("AlderStreams", "resolved ${best.size} -> keep ${keep.size} (brand=$brand); " +
-                    keep.joinToString(" | ") { "${it.stream.title.replace('\n', ' ')} [${it.stream.height}p ${it.stream.audioLanguages}]" })
+                    keep.joinToString(" | ") { "${it.title.replace('\n', ' ')} [${it.height}p ${it.audioLanguages}]" })
                 onReady(keep)
             }
 
@@ -222,9 +174,7 @@ object StreamsResolver {
                     // Thread the title through to MovieboxDirectAddon so it can search Moviebox by
                     // title directly (no Cinemeta lookup needed — 100% direct to Moviebox hosts).
                     if (addon is MovieboxDirectAddon) addon.title = title
-                    val streamsResult = runCatching {
-                        addon.streams(type, videoId, allowTorrents = languages.isNotEmpty() && supportsTorrentPlayback)
-                    }
+                    val streamsResult = runCatching { addon.streams(type, videoId) }
                     mainHandler.post {
                         if (canceled) return@post
                         answers[i] = streamsResult.getOrNull()?.playable.orEmpty()
@@ -232,10 +182,7 @@ object StreamsResolver {
                             tryStart(allowGaps = true)
                         } else {
                             tryStart(allowGaps = false)
-                            val preferred = languages.firstOrNull()
-                            if (!started && !preferredStarted && !waitingForEarlier && readyStreams(answers, true).any {
-                                eligible(it) && (preferred == null || matchesAutomaticLanguage(it, preferred))
-                            }) {
+                            if (!started && !waitingForEarlier && readyStreams(answers, true).any { it.isVideo && it.playableOn(tv) && wanted(context, it, maxHeight) }) {
                                 waitingForEarlier = true
                                 // Wait for the built-in Moviebox/House source before starting on a partial list: it is
                                 // the one carrying the film's dubs and 1080p ladder, and it is slower than the others.

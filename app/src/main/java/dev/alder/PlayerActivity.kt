@@ -9,6 +9,7 @@ import android.os.Bundle
 import android.view.Display
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.graphics.Canvas
@@ -28,7 +29,6 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.Util
-import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
@@ -46,6 +46,8 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -178,16 +180,6 @@ internal fun playerBadges(
 ): List<PlayerBadge> {
     if (stream == null && videoHeight <= 0 && audioMime == null && audioLanguage == null && subtitleLanguage == null) return emptyList()
     val out = mutableListOf<PlayerBadge>()
-    // Widescreen films are stored without black bars (4K scope is 3840 x 1608), so the width's 16:9 height counts too.
-    val height = maxOf(videoHeight.takeIf { it > 0 } ?: stream?.height ?: 0, videoWidth * 9 / 16)
-    // Midway between sizes: a file cropped a few pixels (3836 or 1916 wide) keeps its class.
-    when {
-        height >= 1800 -> out += PlayerBadge(BadgeBrand.NONE, "4K", accent = true)
-        height >= 1260 -> out += PlayerBadge(BadgeBrand.NONE, "1440p")
-        height >= 900 -> out += PlayerBadge(BadgeBrand.NONE, "1080p")
-        height >= 600 -> out += PlayerBadge(BadgeBrand.NONE, "720p")
-        height >= 480 -> out += PlayerBadge(BadgeBrand.NONE, "${height}p")
-    }
     if (stream?.dolbyVision == true) out += PlayerBadge(BadgeBrand.DOLBY, "VISION", accent = true)
     if (stream?.hdr == true && !stream.dolbyVision) out += PlayerBadge(BadgeBrand.NONE, "HDR", accent = true)
 
@@ -242,86 +234,6 @@ internal fun playerBadges(
     return out
 }
 
-internal class PlaybackCheckpoint {
-    var handedOff: Boolean = false
-        private set
-    var resumeOnReturn: Boolean = false
-        private set
-    private var pauseCommitted = false
-    private var externalCommitted = false
-
-    fun onHandOffStarted() {
-        handedOff = true
-        resumeOnReturn = false
-    }
-
-    fun onHandOffCancelled() {
-        handedOff = false
-    }
-
-    fun captureResumeOnPause(playWhenReady: Boolean, finishing: Boolean) {
-        resumeOnReturn = playWhenReady && !finishing && !handedOff
-    }
-
-    fun consumeResumeOnReturn(finishing: Boolean, destroyed: Boolean, prepared: Boolean): Boolean {
-        val shouldResume = resumeOnReturn && !finishing && !destroyed && !handedOff && prepared
-        resumeOnReturn = false
-        return shouldResume
-    }
-
-    fun onResume(finishing: Boolean) {
-        if (!handedOff && !externalCommitted && !finishing) {
-            pauseCommitted = false
-        }
-    }
-
-    fun commitOnPause(eligible: Boolean, action: () -> Unit): Boolean {
-        if (!eligible || handedOff || pauseCommitted || externalCommitted) return false
-        pauseCommitted = true
-        action()
-        return true
-    }
-
-    fun commitExternal(eligible: Boolean, action: () -> Unit): Boolean {
-        if (!eligible || externalCommitted) return false
-        externalCommitted = true
-        pauseCommitted = true
-        action()
-        return true
-    }
-}
-
-internal fun commitStopCheckpoint(
-    record: () -> JSONObject?,
-    nextVideoId: String?,
-    push: (JSONObject) -> Unit,
-    stop: (JSONObject, String?) -> Unit = Library::stopped,
-): Boolean {
-    val recorded = record() ?: return false
-    val snapshot = JSONObject(recorded.toString())
-    stop(snapshot, nextVideoId)
-    push(snapshot)
-    return true
-}
-
-internal fun selectedSubtitleTrackIndex(
-    disabled: Boolean,
-    addonSelected: Boolean,
-    embeddedCount: Int,
-    embeddedSelectedIndex: Int,
-    addonSubUrls: List<String>,
-    chosenSubUrl: String?,
-): Int = when {
-    disabled -> 0
-    addonSelected -> {
-        val idx = if (chosenSubUrl == null) -1 else addonSubUrls.indexOfFirst { it == chosenSubUrl }
-        if (idx >= 0) 1 + embeddedCount + idx else -1
-    }
-    embeddedSelectedIndex >= 0 -> 1 + embeddedSelectedIndex
-    else -> 0
-}
-
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class OffsettableTextRenderer(
     private val delegate: TextRenderer
 ) : Renderer by delegate, RendererCapabilities by delegate {
@@ -346,8 +258,115 @@ internal class OffsettableTextRenderer(
 // It gets a short list of sources: one that fails, or hasn't shown a picture after START_WAIT, gives way to the next
 // at the same second, and when the list runs out the sources page opens. Network blips are retried first, twice
 // after 1.5 s (NuvioTV's rule), so a dropped connection doesn't cost the source.
+/**
+ * Classifies the first move of a drag on the picture into a player gesture: 0 none, 1 brightness (left half, up),
+ * 2 volume (right half, up), 3 seek (horizontal). A horizontal drag that starts within [edge] px of a screen edge is
+ * 4: swallowed, because that's where the system's back and home gestures and buttons live and a swipe there must not
+ * scrub the film. [startX]/[startY] are the touch-down point; [dx]/[dy] the first move; [width]/[height] the screen.
+ * Pure so the touch behaviour can be tested on the JVM (see SwipeGestureTest).
+ */
+internal fun swipeGesture(startX: Float, startY: Float, dx: Float, dy: Float, width: Int, height: Int, edge: Int): Int {
+    val nearEdge = startX <= edge || startX >= width - edge || startY >= height - edge
+    return when {
+        Math.abs(dx) > Math.abs(dy) * 1.5f -> if (nearEdge) 4 else 3
+        Math.abs(dy) > Math.abs(dx) * 1.5f -> if (startX < width / 2f) 1 else 2
+        else -> 0
+    }
+}
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlayerActivity : Screen() {
+    override val staysUprightOnPhone: Boolean get() = false
+    override val handheldZoom: Float get() = 1.25f // the controls and panels were too small under a finger
+
+    // The picture runs under the system bars and the controls carry their own way back.
+    override val showsBackArrow get() = true // a phone's arrow: shown with the controls (see showControls)
+    override val arrowStartsHidden get() = true
+    override val padsSystemBars get() = false
+    // A sideways drag here seeks or changes the volume, so the edge swipes that navigate elsewhere are off.
+    override val swipeNav get() = false
+
+    /** The arrow leaves the player at once, as Back does with nothing open; with a panel up it only closes the panel. */
+    override fun arrowBack() {
+        if (options.visibility == View.VISIBLE || upNextPanel.visibility == View.VISIBLE ||
+            stallPanel.visibility == View.VISIBLE || stillPanel.visibility == View.VISIBLE) pressBack() else finish()
+    }
+
+    // Picture in picture: Home while a film plays shrinks it to a floating window instead of stopping it.
+    private var inPip = false
+    private var ownNav = false // this screen opened another one (sources, next episode): Android also calls onUserLeaveHint then
+
+    override fun startActivity(intent: Intent?, options: android.os.Bundle?) { ownNav = true; super.startActivity(intent, options) }
+
+    // singleTop: tapping the app icon while in PiP brings this activity to the front instead of
+    // launching a new MainActivity, so the player page continues the video.
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent ?: Intent())
+    }
+
+    override fun onResume() { super.onResume(); ownNav = false }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (ownNav || isFinishing || !Handheld.isHandheld(this) || android.os.Build.VERSION.SDK_INT < 26 || !::player.isInitialized) return
+        if (player.playbackState == Player.STATE_IDLE) return
+        if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        // Remember what was playing so ProfilesActivity (the launcher) can bring the player back
+        // when the viewer taps the app icon from home while it's in PiP.
+        val prefs = getSharedPreferences("pip_resume", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("type", type)
+            .putString("videoId", videoId)
+            .putString("metaId", metaId)
+            .putString("name", intent.getStringExtra("name"))
+            .putBoolean("active", true)
+            .apply()
+        runCatching { enterPictureInPictureMode(pipParams()) }
+    }
+
+    /** The floating window's shape (the film's own, held to the 1:2.39–2.39:1 range Android accepts; 16:9 before
+     *  a frame) and a play/pause button, so playback is controlled from PiP's own controls instead of swiping the
+     *  picture — a swipe on the small window used to scrub the film and knock it straight back out of PiP. */
+    private fun pipParams(): android.app.PictureInPictureParams {
+        val size = player.videoSize
+        val shape = if (size.width > 0 && size.height > 0)
+            (size.width * size.pixelWidthHeightRatio / size.height).coerceIn(0.43f, 2.39f) else 16f / 9f
+        val playing = player.playWhenReady
+        val label = getString(if (playing) R.string.player_pause else R.string.action_play)
+        val toggle = android.app.RemoteAction(
+            android.graphics.drawable.Icon.createWithResource(this, if (playing) R.drawable.ic_pause else R.drawable.ic_play),
+            label, label, pipToggleIntent())
+        return android.app.PictureInPictureParams.Builder()
+            .setAspectRatio(android.util.Rational((shape * 1000).toInt(), 1000))
+            .setActions(listOf(toggle))
+            .build()
+    }
+
+    private fun pipToggleIntent() = android.app.PendingIntent.getBroadcast(this, 0,
+        Intent(ACTION_PIP_TOGGLE).setPackage(packageName),
+        android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
+
+    // PiP's play/pause button lands here: the activity is only paused while it floats, never destroyed.
+    private val pipReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: Intent?) {
+            if (intent?.action == ACTION_PIP_TOGGLE && ::player.isInitialized) {
+                if (player.playWhenReady) player.pause() else player.play()
+            }
+        }
+    }
+
+    @Suppress("NewApi")
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            endFastHold()
+            if (shown) hideControls(force = true)
+            backArrowView?.visibility = View.GONE
+        }
+    }
+
     private lateinit var player: ExoPlayer
     private lateinit var view: PlayerView
     private val type by lazy { intent.getStringExtra("type") ?: "movie" }
@@ -361,41 +380,54 @@ class PlayerActivity : Screen() {
     private var lastPosition = 0L
     private var ticks = 0
 
-    @Volatile private var sources: List<PlaybackSource> = emptyList()
-    private val currentSource get() = sources.getOrNull(at)
+    @Volatile private var sources: List<Stream> = emptyList()
     private var resolvingStreams: Cancellable? = null
-    private var failureWhileFindingSources: Failure? = null
     private lateinit var backdropArt: ImageView
     private lateinit var backdropShade: FrameLayout
     @Volatile private var at = 0 // the source playing
     private var retries = 0 // network retries on this source
+    // Mid-stream (already started) network retries, budgeted separately from [retries] so a long, stable playback can
+    // keep recovering from occasional drops without looping forever on a source that fails at the same spot.
+    private var resumeRetries = 0
+    private var resumeProgressAt = 0L
     private var asHls = false // tried as HLS: live and IPTV links often hide the playlist behind a plain URL
     private var started = false // a picture has shown
+    // Start-wait progress tracking: a source that is buffering real data gets a little longer before it is skipped.
+    private var startWaitCount = 0
+    private var lastStartBuffered = 0L
     private var startMessage: String? = null
     private var watched = false // any source showed a picture this time: only then is progress saved
-    private val checkpoint = PlaybackCheckpoint()
-    private val handedOff get() = checkpoint.handedOff // this source went to another video app (Settings › Video player)
-    private var externalUnavailable = false
+    private var handedOff = false // this source went to another video app (Settings › Video player)
     private var startAt = 0L
+    @Volatile private var mbAutoPicked = false // Alder: the dub matching the audio preference was chosen once
     private var prepared = false
-    private var paused = false
     private var stopped = false // Alder is behind another app: a late load must not start the sound
-    private var pendingForegroundAction: (() -> Unit)? = null
+    // Usage stats: watched time is reported to our server in slices (so a crash loses at most one slice), plus one
+    // final report with the completion flag when playback stops. Only real forward viewing counts (record() excludes seeks).
+    private var watchPendingMs = 0L
+    private var watchStarted = false
+    private var watchCompleted = false
+    private val statsKey by lazy { Profiles.active(this)?.authKey.orEmpty() }
+    // Paywall: the subscription check for this account (null = not asked yet). A locked account sees the upgrade
+    // dialog instead of the film; trailers play for everyone, and a server we cannot reach never blocks playback.
+    private var entitled: Boolean? = null
+    private var paywallChecking = false
     // The current source's link (Stream.open), the source it belongs to, and the one still opening (a torrent's engine).
     private var opened: Opened? = null
-    private var openedFor: PlaybackSource? = null
-    private var opening: PlaybackSource? = null
+    private var openedFor: Stream? = null
+    private var opening: Stream? = null
+    // Audio borrowed from another same-dub source while THIS source's video keeps playing (its own audio failed):
+    // borrowedFrom is the donor's index, borrowVideoFor the [at] it was borrowed for, borrowedOpened its link. Null
+    // when playing normally. A merged (MergingMediaSource) source plays this video with the donor's audio.
+    private var borrowedFrom: Int? = null
+    private var borrowVideoFor: Int? = null
+    private var borrowedOpened: Opened? = null
+    private var borrowedFor: Stream? = null
+    private var borrowApplied = false
     private val openLock = Any()
     @Volatile private var destroyed = false
     private val inFlightOpened = mutableListOf<Opened>()
     private var startWait = START_WAIT
-    // Headers/timeout the player's own MediaSource.Factory applies (set per source in load). Used by the
-    // no-reload subtitle swap (replaceMediaItem) so a debrid proxy's request headers survive the swap.
-    @Volatile private var playbackHeaders: Map<String, String> = emptyMap()
-    @Volatile private var playbackReadTimeoutMs: Int = 8_000
-    // True while swapping in a late add-on subtitle: the brief STATE_BUFFERING from replaceMediaItem must
-    // not flash the loading spinner — the picture simply continues with subtitles now on.
-    @Volatile private var swappingSub = false
     // Stremio's resume point when it differs from the TV's copy; used once the picture shows and the file can seek.
     private var lateResume: Long? = null
     private lateinit var status: android.widget.TextView
@@ -414,8 +446,6 @@ class PlayerActivity : Screen() {
     // resume), else the profile's Settings. Picks in the menu change them, are kept for the title, and hold when the
     // player moves to another source.
     private var wantAudio = ""
-    private var audioChosenByViewer = false
-    private val requiredAudioLanguage get() = currentSource?.language?.takeUnless { audioChosenByViewer }
     private var wantSub = ""
     private var subsOn = true
     private var viewerAddonSub = false // the viewer chose the addon file, over the file's own in the same language
@@ -446,19 +476,41 @@ class PlayerActivity : Screen() {
     private var sleepAt = 0L
     // The pill's other use: a source that keeps stalling (three times in a minute) is offered a lower quality once.
     private var offeringLower = false
+    // Auto quality (YouTube/Netflix style): a stall drops one quality step in the same dub; stable playback climbs back.
+    private var downscaled = false
+    private var downscaleAt = 0L
+    private var switchGraceUntil = 0L
     private val stalls = ArrayDeque<Long>()
     private var seekedAt = 0L
     private val loadingTask = object : Runnable {
         override fun run() {
-            if (swappingSub) return // a no-reload subtitle swap is in flight: don't flash the spinner
             if (loading.visibility != View.VISIBLE || player.playbackState != Player.STATE_BUFFERING) return
             showLoading(if (started) getString(R.string.player_loading) else startMessage
-                ?: getString(R.string.player_starting, currentSource?.stream?.label.orEmpty()))
+                ?: getString(R.string.player_starting, sources.getOrNull(at)?.label.orEmpty()))
         }
     }
-    private val startTimeout = Runnable {
+    private val startTimeout: Runnable = Runnable {
         if (started) return@Runnable
-        android.util.Log.w("Alder", "source ${at + 1}/${sources.size} timed out, state ${player.playbackState}")
+        // Progress-aware: a source that is actually buffering (data arriving, buffer not draining) gets a few more
+        // waits before it is skipped, so a slow-but-alive 4K start is not killed; a source with no data at all still
+        // moves on at the first deadline.
+        val buffered = player.totalBufferedDuration
+        if (buffered > START_PROGRESS_MS && buffered >= lastStartBuffered && startWaitCount < START_MAX_RETRIES) {
+            lastStartBuffered = buffered
+            startWaitCount++
+            android.util.Log.i("Alder", "source ${at + 1} slow but buffering (${buffered}ms), extending start wait $startWaitCount/${START_MAX_RETRIES}")
+            main.postDelayed(startTimeout, startWait)
+            return@Runnable
+        }
+        android.util.Log.w("Alder", "source ${at + 1}/${sources.size} timed out, state ${player.playbackState} buffered=${buffered}ms")
+        next(Failure.TIMEOUT)
+    }
+    // A torrent/debrid open that never completes (no peers, a stalled engine) must not spin on the loading screen
+    // forever: this fires next() after OPEN_WAIT while the source is still opening. Unlike startTimeout it ignores
+    // `started` (a source being opened after a playing one still has the old started flag).
+    private val openTimeout = Runnable {
+        if (opening == null) return@Runnable
+        android.util.Log.w("Alder", "source ${at + 1}/${sources.size} open timed out")
         next(Failure.TIMEOUT)
     }
 
@@ -467,11 +519,11 @@ class PlayerActivity : Screen() {
         val key = authKey ?: return finish()
         val sourcesJson = intent.getStringExtra("sources")
         if (!sourcesJson.isNullOrBlank()) {
-            sources = JSONArray(sourcesJson).objects().map { PlaybackSource(Stream.read(it)) }
+            sources = JSONArray(sourcesJson).objects().map(Stream::read)
         }
         if (sources.isEmpty() && isTrailer) return finish()
         decodeAudio = Settings.decodeAudio(this)
-        speed = if (isTrailer || isLiveType(type)) 1f else Settings.titleChoice(this, metaId)?.speed?.takeIf { it in SPEEDS } ?: 1f // kept per title, like audio and subtitles
+        speed = if (isTrailer) 1f else Settings.titleChoice(this, metaId)?.speed?.takeIf { it in SPEEDS } ?: 1f // kept per title, like audio and subtitles
         dialogueProcessor.enabled = Settings.clearDialogue(this)
         val renderers = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
@@ -501,23 +553,27 @@ class PlayerActivity : Screen() {
         val selector = DefaultTrackSelector(this).apply {
             setParameters(buildUponParameters().setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true))
         }
-        // The player's own MediaSource.Factory reads the current source's headers/timeout (set in load), so
-        // replaceMediaItem (no-reload subtitle swap) keeps debrid proxy headers instead of falling back to none.
-        val playerHttp = object : DataSource.Factory {
-            override fun createDataSource(): DataSource {
-                val http = DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setDefaultRequestProperties(playbackHeaders)
-                    .setReadTimeoutMs(playbackReadTimeoutMs)
-                return DefaultDataSource.Factory(this@PlayerActivity, http).createDataSource()
-            }
-        }
-        val playerExtractors = DefaultExtractorsFactory()
-            .setConstantBitrateSeekingEnabled(true).setConstantBitrateSeekingAlwaysEnabled(true)
-            .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
         player = ExoPlayer.Builder(this, renderers).setLoadControl(load).setTrackSelector(selector)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(playerHttp, playerExtractors)).build()
+            // Take audio focus (a call or another app pauses us) and pause when headphones unplug, as a phone expects.
+            .setAudioAttributes(androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            // Hold a Wi-Fi / CPU wake lock while a network stream plays, so sound continues with the screen off
+            // (background playback in PlaybackService).
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
         player.setPlaybackSpeed(speed)
+        val pipFilter = android.content.IntentFilter(ACTION_PIP_TOGGLE)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(pipReceiver, pipFilter, android.content.Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(pipReceiver, pipFilter)
+        }
+        // Android 13+ needs this granted to show the background-playback notification and its lock-screen controls.
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
         player.addAnalyticsListener(object : AnalyticsListener {
             override fun onAudioTrackInitialized(eventTime: AnalyticsListener.EventTime, audioTrackConfig: AudioSink.AudioTrackConfig) {
                 passthroughOut = !Util.isEncodingLinearPcm(audioTrackConfig.encoding)
@@ -525,7 +581,11 @@ class PlayerActivity : Screen() {
             }
         })
         val remembered = Settings.titleChoice(this, metaId)
-        wantAudio = remembered?.audio ?: Settings.audioLanguage(this)
+        // The Settings audio language wins (an explicit choice is always honoured on every title); else a per-title
+        // pick; else the TV's language. A stale per-title pick must not override the language chosen in Settings.
+        wantAudio = Settings.audioLanguageExplicit(this).ifBlank {
+            remembered?.audio?.takeIf { it.isNotBlank() } ?: Settings.audioLanguage(this)
+        }
         subPref = Settings.subPref(this)
         rememberedSubtitles = remembered?.subtitles
         subsOn = remembered?.subtitles?.isNotEmpty() ?: (subPref != "off")
@@ -567,6 +627,10 @@ class PlayerActivity : Screen() {
             setPadding(dp(22), dp(12), dp(22), dp(12))
             background = glass(10)
             visibility = View.GONE
+            setOnClickListener {
+                (tag as? IntroSegment)?.takeIf { canSeek() }?.let { player.seekTo(it.endMs) }
+                visibility = View.GONE
+            }
         }
         if (!isTrailer) fetchSegments()
         options = FrameLayout(this).apply { visibility = View.GONE }
@@ -586,7 +650,9 @@ class PlayerActivity : Screen() {
             addView(stillPanel, FrameLayout.LayoutParams(-1, -1))
             addView(skip, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(PAD), dp(PAD + 40)) })
         }
+        if (Handheld.isHandheld(this)) { installTouch() }
         setContentView(screen)
+        if (Handheld.isHandheld(this)) Handheld.immersive(this)
         background({
             Stremio.addons(key).let { it.savedMeta(type, metaId) ?: it.meta(type, metaId) }
         }) { r ->
@@ -621,12 +687,24 @@ class PlayerActivity : Screen() {
                     retryAudio(failed, "Retrying the audio track as PCM after ${e.errorCodeName}")
                     return
                 }
+                var audioExhausted = false
                 if ((outputFailed || format?.sampleMimeType?.let(MimeTypes::isAudio) == true) &&
                     failed != null && failedAudio.add(failed.getTrackFormat(0))) {
                     bestAudio(audioGroups)?.let {
                         retryAudio(it, "Audio track changed after ${e.errorCodeName}")
                         return
                     }
+                    // No audio track in this source plays. The video can still be fine: keep it and borrow audio from
+                    // another source of the SAME dub before moving on to a different one.
+                    audioExhausted = true
+                    val reason = playbackFailure(e.errorCode, e.cause)
+                    val donorIdx = borrowedFrom
+                    if (donorIdx != null) {
+                        // The donor's audio failed too: give up the borrow and fall back to switching source.
+                        audioDead += donorIdx
+                        clearBorrow()
+                        if (switchDubForAudio(reason)) return
+                    } else if (borrowAudioFromSameDub(reason)) return
                 }
                 // A link that isn't a file ExoPlayer knows may be an HLS playlist without .m3u8 in its name.
                 if (!asHls && e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
@@ -634,18 +712,33 @@ class PlayerActivity : Screen() {
                     return load(position())
                 }
                 val failure = playbackFailure(e.errorCode, e.cause)
-                if (retryable(e) && retries < RETRIES) {
+                // Retry the same source on a transient network/server error (not a gone link or a bad file). Before a
+                // picture shows this is the START retry (bounded by [retries]); after a picture has shown, a mid-stream
+                // network drop is retried from the current position instead of skipping the source (bounded by
+                // [resumeRetries], refreshed by forward progress), so a single-source title or a brief hiccup does not
+                // kick the viewer out to the source list.
+                val startRetry = !started && retries < RETRIES
+                val resumeRetry = started && resumeRetries < MID_RETRIES
+                if (retryable(e) && (startRetry || resumeRetry) && !audioExhausted && !stopped) {
                     lastSourceFailure = failure
                     FailureLog.record(FailureLog.Operation.PLAYBACK, failure)
-                    retries++
-                    // ExoPlayer's own retries already took about 6 s: each of ours gets a fresh START_WAIT, or the
-                    // start timeout would move on to the next source before the second retry ran.
+                    reportError(failure, critical = false) // a retry will follow; a blip, not a dead source
+                    val resume = position()
+                    if (started) resumeRetries++ else retries++
+                    // A start retry gets a fresh START_WAIT so the start timeout doesn't move on mid-retry; a mid-stream
+                    // retry keeps playing from where it dropped (no start timeout — the buffer stall/error paths cover it).
                     main.removeCallbacks(startTimeout)
-                    if (!paused && !stopped) main.postDelayed(startTimeout, RETRY_WAIT + startWait)
-                    main.postDelayed({ if (!isFinishing && !isDestroyed && !paused && !stopped) player.prepare() }, RETRY_WAIT)
+                    if (!started && !stopped) main.postDelayed(startTimeout, RETRY_WAIT + startWait)
+                    main.postDelayed({
+                        if (isFinishing || isDestroyed) return@postDelayed
+                        if (started && !player.isCurrentMediaItemLive) player.seekTo(resume)
+                        player.prepare()
+                    }, RETRY_WAIT)
+                    android.util.Log.i("Alder", "retrying source ${at + 1}/${sources.size} ${if (started) "at ${resume / 1000}s" else "from start"} after ${e.errorCodeName} (attempt ${if (started) resumeRetries else retries})")
                     return
                 }
                 android.util.Log.w("Alder", "source ${at + 1}/${sources.size} failed: ${e.errorCodeName}", e)
+                reportError(failure, critical = true) // this source is dead; skipping to the next one
                 next(failure)
             }
 
@@ -664,7 +757,7 @@ class PlayerActivity : Screen() {
                 refreshBadges()
                 // Next time: the same release for this video, and the same group (release and quality) for the next episode.
                 if (!isTrailer && sources.isNotEmpty()) {
-                    val s = sources[at].stream
+                    val s = sources[at]
                     getSharedPreferences("sources", MODE_PRIVATE).edit()
                         .putString("file:$videoId", s.filename).putString("binge:$metaId", s.bingeGroup).apply()
                 }
@@ -675,6 +768,7 @@ class PlayerActivity : Screen() {
                 // At the real end the next episode starts, unless the viewer chose to watch the credits or to stop after
                 // this one, or this is the third episode in a row with no key pressed: then "Still watching?" waits.
                 if (state == Player.STATE_ENDED) {
+                    watchCompleted = true // this play reached the end: the final stats report carries the completion flag
                     if (isTrailer) {
                         finish()
                         return
@@ -688,19 +782,23 @@ class PlayerActivity : Screen() {
                     else if (askStillWatching(quiet + 1)) showStillWatching(upcoming)
                     else playNext(quiet + 1)
                 }
-                if (state == Player.STATE_BUFFERING && !swappingSub) showLoading(if (started) getString(R.string.player_loading) else startMessage
-                    ?: getString(R.string.player_starting, currentSource?.stream?.label.orEmpty()))
+                if (state == Player.STATE_BUFFERING) showLoading(if (started) getString(R.string.player_loading) else startMessage
+                    ?: getString(R.string.player_starting, sources.getOrNull(at)?.label.orEmpty()))
                 if (state == Player.STATE_READY) {
-                    swappingSub = false // a no-reload subtitle swap finished buffering: clear the spinner guard
-                    updateSpeedAvailability()
                     if (started) {
                         retries = 0 // the source recovered: the next network drop gets its own two retries
+                        // Give the mid-stream retry budget back after real forward progress, so a long stable playback
+                        // keeps recovering from occasional drops (but a loop stuck at one spot never does).
+                        if (player.currentPosition > resumeProgressAt + RESUME_REFRESH_MS) {
+                            resumeRetries = 0
+                            resumeProgressAt = player.currentPosition
+                        }
                         hideLoading()
                         updateMarkers()
                     }
                 }
                 // A seek buffers too; only stalls in plain playback count.
-                if (state == Player.STATE_BUFFERING && !swappingSub && started && player.playWhenReady && System.currentTimeMillis() - seekedAt > 2_000) stalled()
+                if (state == Player.STATE_BUFFERING && started && player.playWhenReady && System.currentTimeMillis() - seekedAt > 2_000) stalled()
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -710,6 +808,9 @@ class PlayerActivity : Screen() {
                 if (playWhenReady) { if (shown) showControls(null) }
                 else if (options.visibility != View.VISIBLE && upNextPanel.visibility != View.VISIBLE &&
                     stallPanel.visibility != View.VISIBLE && stillPanel.visibility != View.VISIBLE) showControls(playPause)
+                // Keep PiP's play/pause button in step with the player while it floats.
+                if (inPip && android.os.Build.VERSION.SDK_INT >= 26)
+                    runCatching { setPictureInPictureParams(pipParams()) }
             }
 
             override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
@@ -722,9 +823,27 @@ class PlayerActivity : Screen() {
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                updateSpeedAvailability()
                 trackStatus.text = trackStatus(tracks)
                 refreshBadges(tracks)
+                // Borrowing: keep this source's video with the donor's audio; skip the normal per-source audio/dub picks.
+                if (borrowedFrom != null) {
+                    if (!borrowApplied) { borrowApplied = true; applyBorrowedAudio(tracks) }
+                    return
+                }
+                // Alder: start in the dub that matches the audio preference, like Stremio (once per video).
+                if (!mbAutoPicked && languageDubChoices().isNotEmpty()) {
+                    mbAutoPicked = true
+                    if (wantAudio.isNotBlank()) {
+                        val target = languageDubChoices().firstOrNull { !it.isSelected && Languages.match(it.langCode, wantAudio) > 0 }
+                        val idx = target?.id?.removePrefix("dub:")?.toIntOrNull()
+                        if (idx != null && idx in sources.indices) {
+                            at = idx
+                            resetSourceState()
+                            load(position())
+                            return
+                        }
+                    }
+                }
                 if (selectAddonSub) tracks.groups.firstOrNull(::isAddonSub)?.let { g ->
                     selectAddonSub = false
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -735,21 +854,14 @@ class PlayerActivity : Screen() {
                 if (audio.isNotEmpty()) audioGroups = audio
                 val lostAudioSupport = audio.any { it.isSelected && !it.isTrackSupported(0) }
                 val best = bestAudio(audio)
-                val required = requiredAudioLanguage
-                if (prepared && required != null && best == null &&
-                    tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO || it.type == C.TRACK_TYPE_VIDEO }) {
-                    prepared = false
-                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build()
-                    return next(Failure.PREFERRED_AUDIO)
-                }
                 // Releases flag foreign subtitles as forced or default (Lanterns came up with Russian "Forced" under
                 // English audio): start with subtitles only in the profile's subtitle language, whatever the sound, else
                 // none. The file's own come first, then the addon file attached at the start, then the file's own from
-                // another country (Portugal's for Brazil's). Once per video, like audio.
-                if (!subsPicked && best != null) {
+                // another country (Portugal's for Brazil's). Once per video, like audio — but only once text tracks
+                // have actually been reported, so a subtitle that loads a moment late still gets picked.
+                val texts = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isTrackSupported(0) }
+                if (!subsPicked && best != null && (texts.isNotEmpty() || started)) {
                     subsPicked = true
-                    val texts = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isTrackSupported(0) }
                     fun inFile(score: Int) = texts.filterNot(::isAddonSub).filter { Languages.match(it.getTrackFormat(0).language, wantSub) == score }
                         .maxByOrNull { it.getTrackFormat(0).selectionFlags and C.SELECTION_FLAG_FORCED == 0 } // full, not forced-only
                     val addon = texts.firstOrNull { isAddonSub(it) && Languages.same(chosenSub?.lang, wantSub) }
@@ -780,14 +892,26 @@ class PlayerActivity : Screen() {
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
                     return
                 }
-                val matchingTrackSelected = required == null || audio.any {
-                    it.isSelected && Languages.match(it.getTrackFormat(0).language, required) > 0
+                // A probed-audio pick from another source: select its track now that the source is loaded.
+                pendingProbeAudio?.let { want ->
+                    val g = audio.firstOrNull { Languages.match(it.getTrackFormat(0).language, want) > 0 }
+                    if (g != null) {
+                        pendingProbeAudio = null
+                        audioPicked = true
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, (0 until g.length).toList())).build()
+                        return
+                    }
                 }
-                if ((audioPicked && !lostAudioSupport && matchingTrackSelected) || best == null) return
+                if ((audioPicked && !lostAudioSupport) || best == null) return
                 audioPicked = true // once per video; picks made later in the settings menu stand
                 player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                     .setOverrideForType(TrackSelectionOverride(best.mediaTrackGroup, (0 until best.length).toList())).build()
+            }
+
+            override fun onVideoSizeChanged(videoSize: androidx.media3.common.VideoSize) {
+                // An adaptive (HLS/DASH) source can switch resolution mid-play; keep the quality badge on the real size.
+                refreshBadges()
             }
         })
 
@@ -798,38 +922,53 @@ class PlayerActivity : Screen() {
         var subsAnswered = isTrailer || !subsOn
         var waiting: Long? = null
         var pendingResume: Long? = null
-        var beginStarted = false
         fun begin(resume: Long) {
-            if (prepared || beginStarted) return
+            if (!isTrailer && entitled == false) return
+            if (!isTrailer && entitled == null) {
+                if (paywallChecking) return
+                paywallChecking = true
+                background({ runCatching { Stremio.billingStatus(key) }.getOrNull() }) { r ->
+                    paywallChecking = false
+                    if (isFinishing || isDestroyed) return@background
+                    val status = r.getOrNull()
+                    // Fail open: a server we cannot reach must not lock a paying viewer out.
+                    if (status == null || status.active) { entitled = true; begin(resume) }
+                    else { entitled = false; upgradeDialog(status) }
+                }
+                return
+            }
+            if (prepared) return
             if (sources.isEmpty()) {
                 pendingResume = resume
                 return
             }
-            if (!subsAnswered) { waiting = resume; return }
-            if (isFinishing || isDestroyed) return
-            if (paused || stopped) {
-                pendingForegroundAction = { begin(resume) }
-                return
-            }
-            beginStarted = true
-            lastPosition = resume
+            // Start playback at once; do not block the picture on subtitle add-ons. Subtitles attach
+            // when they arrive (see the late-subs path in askSubs), usually well before the wait expires.
             load(resume)
+            lastPosition = resume
+            prepared = true
+            if (!isTrailer) {
+                main.postDelayed(tickTask, TICK)
+                main.post(skipTask)
+            }
         }
         if (isTrailer) {
             begin(0L)
             return
         }
+        // Still ask for subtitles so they can be attached once they arrive, but never hold the picture for them.
         val waitMs = if (pickedSub?.startsWith("addon:") == true) 3_500L else SUB_WAIT
-        val stopWaiting = Runnable { if (!isDestroyed) { subsAnswered = true; waiting?.let(::begin) } } // left during the wait: no start
+        val stopWaiting = Runnable { if (!isDestroyed) { subsAnswered = true } } // playback already started
         main.postDelayed(stopWaiting, waitMs)
         // Asked with the stream's file name and size when they're known, so the addon puts files for that release
         // first. A stream found here (Continue Watching) asks again once it's known; an older answer never replaces a newer one.
         var subsAsked = 0
         var subsShown = 0
-        fun askSubs(stream: Stream?) = (++subsAsked).let { round -> background({
+        var subsTries = 0 // how many extra fetch attempts were made after an empty or failed answer
+        fun askSubs(stream: Stream?): Unit = (++subsAsked).let { round -> background({
             // Every language: the profile's subtitle language and English first, three files from each add-on in its order,
             // then one file for each other language by name, so the list stays short enough for a remote.
-            val all = Stremio.addons(key).filter { it.serves("subtitles", type, videoId) }
+            val all = (Stremio.addons(key) + MovieboxAddon()).filter { it.serves("subtitles", type, videoId) }
                 .flatMap { a -> runCatching { a.subtitles(type, videoId, stream) }
                     .onFailure { android.util.Log.w("Alder", "subtitles from ${a.name} failed", it) }.getOrDefault(emptyList()) }
             all.groupBy { Languages.code(it.lang) ?: it.lang }.entries
@@ -839,26 +978,26 @@ class PlayerActivity : Screen() {
         }) { r ->
             if (round < subsShown || isFinishing || isDestroyed) return@background
             subsShown = round
+            val failed = r.exceptionOrNull()
             addonSubs = r.getOrDefault(emptyList())
-            android.util.Log.i("Alder", "addon subtitles: ${addonSubs.size}", r.exceptionOrNull())
+            android.util.Log.i("Alder", "addon subtitles: ${addonSubs.size}", failed)
             if (options.visibility == View.VISIBLE) {
                 refreshOptionsSubtitles?.invoke()
             }
+            // A transient failure or an empty first answer is retried a couple of times, so a slow or briefly
+            // unreachable subtitle add-on doesn't leave the subtitle list looking empty for the rest of playback.
+            if ((failed != null || addonSubs.isEmpty()) && subsTries < SUB_RETRIES && !isFinishing && !isDestroyed) {
+                subsTries++
+                main.postDelayed({ if (!isFinishing && !isDestroyed) askSubs(stream) }, SUB_RETRY_WAIT)
+            }
             val exact = addonSubs.firstOrNull { "addon:" + it.url == pickedSub }
-            if (subsAnswered) { // too late for the start: offered in the list, and the file picked last time attached now
-                if (exact != null && chosenSub == null) {
-                    chosenSub = exact
-                    if (prepared) {
-                        selectAddonSub = true
-                        val pos = position()
-                        val play = if (paused || stopped) checkpoint.resumeOnReturn else player.playWhenReady
-                        // Actively playing: swap the subtitle in without restarting (replaceMediaItem keeps position).
-                        // Paused/stopped: defer to a normal load on resume, since there's no live picture to keep.
-                        if (paused || stopped) pendingForegroundAction = { load(pos, play = play) }
-                        else attachSubtitleLive(exact)
-                    } else if (beginStarted) {
-                        selectAddonSub = true
-                    }
+            if (subsAnswered) { // playback already started: attach the picked file
+                val late = if (chosenSub == null && subsOn) addonSubs.firstOrNull { Languages.same(it.lang, wantSub) } else null
+                val attach = exact ?: late
+                if (attach != null && chosenSub == null && prepared) {
+                    chosenSub = attach
+                    selectAddonSub = true
+                    load(position(), play = player.playWhenReady)
                 }
                 return@background
             }
@@ -866,24 +1005,8 @@ class PlayerActivity : Screen() {
             if (chosenSub == null) chosenSub = exact ?: addonSubs.firstOrNull { Languages.same(it.lang, wantSub) } // attached, picked above
             stopWaiting.run()
         } }
-        askSubs(sources.firstOrNull()?.stream)
+        askSubs(sources.firstOrNull())
         if (sources.isEmpty()) {
-            fun acceptSources(best: List<PlaybackSource>) {
-                if (isFinishing || isDestroyed) return
-                if (sources.isNotEmpty()) {
-                    sources = sources + best.filterNot(sources::contains)
-                    failureWhileFindingSources?.let { reason ->
-                        failureWhileFindingSources = null
-                        next(reason)
-                    }
-                    return
-                }
-                sources = best
-                best.firstOrNull()?.stream?.takeIf { subtitleExtras(it.filename, it.size).isNotEmpty() }?.let(::askSubs)
-                refreshBadges()
-                pauseFacts.text = getString(R.string.player_starting_stream)
-                begin(pendingResume ?: known ?: 0L)
-            }
             pauseFacts.text = getString(R.string.finding_sources)
             pauseFacts.visibility = View.VISIBLE
             bar.isIndeterminate = true
@@ -893,27 +1016,32 @@ class PlayerActivity : Screen() {
                 type = type,
                 videoId = videoId,
                 metaId = metaId,
+                title = meta?.name,
                 authKey = key,
-                maxHeight = intent.getIntExtra("maxHeight", 0),
-                onPreferredReady = ::acceptSources,
                 onReady = { best ->
                     resolvingStreams = null
-                    acceptSources(best)
+                    if (isFinishing || isDestroyed) return@resolve
+                    sources = best
+                    // Try every source in the wanted language first (best quality first), then English/original, then the
+                    // rest, so a slow or failed source gives way to the next one in the SAME language, not another dub
+                    // (see PlaybackOrder). Start on the best of the first group.
+                    val originalFirst = wantAudio.isBlank() && Settings.dub(this) == "original"
+                    sources = PlaybackOrder.order(best, wantAudio, originalFirst)
+                    audioDead.clear()
+                    clearBorrow()
+                    at = 0
+                    android.util.Log.i("AlderStreams", "start at #$at ${sources.getOrNull(at)?.height}p langs=${sources.getOrNull(at)?.audioLanguages} of ${sources.size}")
+                    startAudioProbes()
+                    best.firstOrNull()?.takeIf { subtitleExtras(it.filename, it.size).isNotEmpty() }?.let(::askSubs)
+                    refreshBadges()
+                    pauseFacts.text = getString(R.string.player_starting_stream)
+                    val resumeToStart = pendingResume ?: known ?: 0L
+                    begin(resumeToStart)
                 },
                 onFallback = {
                     resolvingStreams = null
                     if (isFinishing || isDestroyed) return@resolve
-                    val showSources = Intent(this, StreamsActivity::class.java).putExtras(intent).apply {
-                        if (Settings.dub(this@PlayerActivity) == "mine") putExtra("pick", true)
-                    }
-                    if (paused || stopped) {
-                        pendingForegroundAction = {
-                            startActivity(showSources)
-                            finish()
-                        }
-                        return@resolve
-                    }
-                    startActivity(showSources)
+                    startActivity(Intent(this, StreamsActivity::class.java).putExtras(intent))
                     finish()
                 }
             )
@@ -937,7 +1065,7 @@ class PlayerActivity : Screen() {
                 item = Library.newItem(metaId, type, intent.getStringExtra("name") ?: "", intent.getStringExtra("poster"))
             }
             val resume = known ?: item?.let { Library.resumeAt(it, videoId) } ?: 0L
-            if (!prepared && !beginStarted) begin(resume)
+            if (!prepared) begin(resume)
             else if (known == null && fresh != null) { lateResume = resume; applyLateResume() }
         }
     }
@@ -1038,101 +1166,75 @@ class PlayerActivity : Screen() {
         Settings.pickedInPlayer(this, metaId, subtitles = code, video = videoId, subtitle = pick)
     }
 
-    /** Attaches an add-on subtitle to the already-playing source without restarting it: the file is made ready
-     *  (unpacked, UTF-8) if needed, then swapped in with [Player.replaceMediaItem], which keeps the playback
-     *  position and play state. The brief STATE_BUFFERING that swap causes is hidden (swappingSub) so the
-     *  picture simply continues with subtitles now on — no jump to 0:00, no spinner. Falls back to a normal
-     *  [load] only when there is no live source to swap (e.g. a debrid hand-off pending). */
-    private fun attachSubtitleLive(sub: Subtitle) {
-        if (isFinishing || isDestroyed) return
-        val attempt = currentSource ?: return load(position(), play = player.playWhenReady)
-        if (openedFor !== attempt || opened == null || player.playbackState == Player.STATE_IDLE) {
-            return load(position(), play = player.playWhenReady)
-        }
-        if (sub.url !in readySubs) {
-            prepared = false
-            background({ SubtitleFiles.prepare(java.io.File(cacheDir, "subtitles"), sub) }) { r ->
-                r.exceptionOrNull()?.let { android.util.Log.w("Alder", "subtitle from ${sub.addon} not prepared", it) }
-                readySubs[sub.url] = r.getOrNull()
-                if (!isFinishing && !isDestroyed && chosenSub?.url == sub.url) attachSubtitleLive(sub)
-            }
-            return
-        }
-        val src = opened!!
-        playbackHeaders = src.headers
-        playbackReadTimeoutMs = src.readTimeoutMs
-        val item = MediaItem.Builder().setUri(src.url).apply { if (asHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
-            .setSubtitleConfigurations(listOfNotNull(chosenSub?.let {
-                val ready = readySubs[it.url]
-                MediaItem.SubtitleConfiguration.Builder(ready?.file?.let(android.net.Uri::fromFile) ?: android.net.Uri.parse(it.url))
-                    .setMimeType(ready?.mimeType ?: it.mimeType)
-                    .setLanguage(it.lang).setLabel(it.addon).setId(ADDON_SUB).build()
-            })).build()
-        val wasPlaying = player.playWhenReady
-        main.removeCallbacks(loadingTask)
-        hideLoading()
-        swappingSub = true
-        player.replaceMediaItem(player.currentMediaItemIndex, item)
-        player.playWhenReady = wasPlaying
+    /** A media source for [src]'s link with [item], read through [src]'s request headers (debrid proxies need them). */
+    private fun mediaSource(src: Opened, item: MediaItem, extractors: DefaultExtractorsFactory): MediaSource {
+        val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(src.headers)
+            .setReadTimeoutMs(src.readTimeoutMs)
+        return DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http), extractors).createMediaSource(item)
     }
 
     /** Plays the current source from [position], with its own request headers (debrid proxies need them). */
     private fun load(position: Long, message: String? = null, play: Boolean = true) {
-        if (sources.isEmpty() || isFinishing || isDestroyed) return
-        if (paused || stopped) {
-            pendingForegroundAction = { load(position, message, play) }
-            return
-        }
-        startAt = position
-        started = false
-        val attempt = sources[at]
-        val s = attempt.stream
+        if (sources.isEmpty()) return
+        // A borrow belongs to one video source; once the viewer moves to another source, let the donor go.
+        if (borrowedFrom != null && at != borrowVideoFor) clearBorrow()
+        val s = sources[at]
         // The source's link first (Stream.open). A link is ready at once; a torrent's engine starts on another thread,
         // then load runs again. A new source lets the last one go.
-        if (openedFor !== attempt) {
-            prepared = false
-            if (player.playbackState != Player.STATE_IDLE) player.stop()
+        if (openedFor !== s) {
             retryWithPcm = false
             audioPicked = false
             audioGroups = emptyList()
             failedAudio.clear()
-            // Keep audio quiet until Media3 reports a supported track in the required language.
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
-                .setPreferredAudioLanguage(attempt.language ?: wantAudio)
-                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, attempt.language != null).build()
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).build()
             closeInFlightOpened()
-            if (opening !== attempt) opening = null
+            if (opening !== s) opening = null
             opened?.close()
             opened = null
             openedFor = null
-            if (!s.opensAtOnce) return openSource(attempt, position, message, play)
-            opened = s.open(this)
-            openedFor = attempt
+            if (!s.opensAtOnce) return openSource(s, position, message, play)
+            opened = try {
+                s.open(this)
+            } catch (e: Exception) {
+                android.util.Log.w("Alder", "source ${at + 1}/${sources.size} failed to open", e)
+                return next(failureOf(e))
+            }
+            openedFor = s
         }
         val src = opened!!
         startWait = src.startWait ?: START_WAIT
         val app = Settings.externalPlayer(this)
-        if (!isTrailer && attempt.language == null && !handedOff && !externalUnavailable && app != null) {
+        if (!isTrailer && !handedOff && app != null) {
             if (handOff(src, position, app)) return
             // No other video app on this TV: Alder plays it, and says so.
-            return load(position, getString(R.string.player_no_other_app), play)
+            return load(position, bt(R.string.player_no_other_app), play)
         }
         // An add-on subtitle is fetched and made ready first (unpacked, UTF-8): see SubtitleFiles. Once per file.
+        // A deadline keeps a stalled fetch from spinning on the loading screen forever: if it doesn't finish in
+        // SUB_PREP_WAIT, the source is loaded without that add-on file (still offered in the subtitle list).
         chosenSub?.let { sub ->
             if (sub.url !in readySubs) {
-                prepared = false
+                val prepUrl = sub.url
+                val prepAt = at
+                val prepTimeout = Runnable {
+                    if (!isFinishing && !isDestroyed && !readySubs.containsKey(prepUrl) && chosenSub === sub && at == prepAt) {
+                        android.util.Log.w("Alder", "subtitle from ${sub.addon} prep timed out; playing without it")
+                        readySubs[prepUrl] = null
+                        load(position, message, play)
+                    }
+                }
+                main.postDelayed(prepTimeout, SUB_PREP_WAIT)
                 background({ SubtitleFiles.prepare(java.io.File(cacheDir, "subtitles"), sub) }) { r ->
+                    main.removeCallbacks(prepTimeout)
                     r.exceptionOrNull()?.let { android.util.Log.w("Alder", "subtitle from ${sub.addon} not prepared", it) }
                     readySubs[sub.url] = r.getOrNull()
-                    if (!isFinishing && !isDestroyed && chosenSub?.url == sub.url) {
-                        if (paused || stopped) pendingForegroundAction = { load(position, message, play) }
-                        else load(position, message, play)
-                    }
+                    if (!isFinishing && chosenSub === sub) load(position, message, play)
                 }
                 return
             }
         }
+        startAt = position
+        started = false
         toldUnseekable = false
         startMessage = message ?: getString(R.string.player_starting, s.label)
         bar.isIndeterminate = true
@@ -1148,55 +1250,66 @@ class PlayerActivity : Screen() {
             MkvChapters.fetch(src.url, src.headers)
         }) { r ->
             val chaps = r.getOrNull()
-            if (!chaps.isNullOrEmpty() && currentSource === attempt) {
+            if (!chaps.isNullOrEmpty() && sources.getOrNull(at) === s) {
                 mkvChapters = chaps
                 reconcileSegments()
             }
         }
-        playbackHeaders = src.headers
-        playbackReadTimeoutMs = src.readTimeoutMs
-        val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setDefaultRequestProperties(src.headers)
-            .setReadTimeoutMs(src.readTimeoutMs)
-        val item = MediaItem.Builder().setUri(src.url).apply { if (asHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
-            .setSubtitleConfigurations(listOfNotNull(chosenSub?.let {
-                val ready = readySubs[it.url] // null: not prepared, so the add-on's own link as before
-                MediaItem.SubtitleConfiguration.Builder(ready?.file?.let(android.net.Uri::fromFile) ?: android.net.Uri.parse(it.url))
-                    .setMimeType(ready?.mimeType ?: it.mimeType)
-                    .setLanguage(it.lang).setLabel(it.addon).setId(ADDON_SUB).build()
-            })).build()
-        // Files with no index (.ts, raw audio, some .avi) seek by their bitrate instead of not at all: ExoPlayer turns
-        // every seek in a file it can't seek into a jump to 0:00, so scrubbing restarted the movie.
-        val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true).setConstantBitrateSeekingAlwaysEnabled(true)
-            .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
-        player.setMediaSource(DefaultMediaSourceFactory(DefaultDataSource.Factory(this, http), extractors).createMediaSource(item), position) // files too: shifted subtitles
-        lastPosition = position
-        prepared = true
-        player.prepare()
-        player.playWhenReady = play && !stopped && !paused
-        main.removeCallbacks(startTimeout)
-        if (!stopped && !paused) main.postDelayed(startTimeout, startWait) // else onResume starts it
-        if (!isTrailer && !stopped && !paused) {
-            main.removeCallbacks(tickTask)
-            main.postDelayed(tickTask, TICK)
-            main.removeCallbacks(skipTask)
-            main.post(skipTask)
+        try {
+            val item = MediaItem.Builder().setUri(src.url).apply { if (asHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
+                .setSubtitleConfigurations(listOfNotNull(chosenSub?.let {
+                    val ready = readySubs[it.url] // null: not prepared, so the add-on's own link as before
+                    MediaItem.SubtitleConfiguration.Builder(ready?.file?.let(android.net.Uri::fromFile) ?: android.net.Uri.parse(it.url))
+                        .setMimeType(ready?.mimeType ?: it.mimeType)
+                        .setLanguage(it.lang).setLabel(it.addon).setId(ADDON_SUB).build()
+                })).build()
+            // Files with no index (.ts, raw audio, some .avi) seek by their bitrate instead of not at all: ExoPlayer turns
+            // every seek in a file it can't seek into a jump to 0:00, so scrubbing restarted the movie.
+            val extractors = DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true).setConstantBitrateSeekingAlwaysEnabled(true)
+                .setMp3ExtractorFlags(Mp3Extractor.FLAG_ENABLE_INDEX_SEEKING)
+            val current = mediaSource(src, item, extractors)
+            val donor = borrowedOpened?.takeIf { borrowedFrom != null }
+            if (donor != null) {
+                // Keep this source's video, take the donor's audio: a merged source of both. The donor carries no
+                // subtitles of its own (this source's subtitles are the ones that play).
+                val donorItem = MediaItem.Builder().setUri(donor.url).build()
+                val donorSource = mediaSource(donor, donorItem, extractors)
+                player.setMediaSource(MergingMediaSource(current, donorSource), position)
+                borrowApplied = false
+                android.util.Log.i("AlderStreams", "merged video #$at + audio #${borrowedFrom} for playback at ${position / 1000}s")
+            } else {
+                player.setMediaSource(current, position) // files too: shifted subtitles
+            }
+        } catch (e: Exception) {
+            // A source whose media source can't be built (an unsupported container, a missing factory) is skipped, not fatal.
+            android.util.Log.w("Alder", "source ${at + 1}/${sources.size} couldn't be prepared", e)
+            return next(failureOf(e))
         }
+        player.prepare()
+        player.playWhenReady = play && !stopped
+        main.removeCallbacks(startTimeout)
+        main.removeCallbacks(openTimeout)
+        startWaitCount = 0
+        lastStartBuffered = 0L
+        if (!stopped) main.postDelayed(startTimeout, startWait) // else onStart starts it
     }
 
     /** Opens [s] off the main thread (a torrent finds peers and its file), then plays it; a failure moves on. */
-    private fun openSource(attempt: PlaybackSource, position: Long, message: String?, play: Boolean) {
-        val s = attempt.stream
+    private fun openSource(s: Stream, position: Long, message: String?, play: Boolean) {
         main.removeCallbacks(startTimeout)
         showLoading(message ?: getString(R.string.player_starting, s.label))
-        if (opening === attempt) return
-        opening = attempt
+        if (opening === s) return
+        opening = s
+        // A torrent that never opens must give way to the next source instead of spinning on the loading screen.
+        main.removeCallbacks(openTimeout)
+        main.postDelayed(openTimeout, OPEN_WAIT)
         val episode = if (isTrailer || type == "movie" || isLiveType(type)) null else {
             meta?.videos?.firstOrNull { it.id == videoId && it.season >= 0 && it.episode > 0 }
                 ?.let { it.season to it.episode }
                 ?: episodeNumbers(videoId)
                 ?: intent.getStringExtra("episode")?.substringBefore("  ·  ")?.let(::parseEpisodeLabel)
         }
-        val stale = { destroyed || isFinishing || isDestroyed || currentSource !== attempt }
+        val stale = { destroyed || isFinishing || isDestroyed || sources.getOrNull(at) !== s }
         background({
             val o = s.open(applicationContext, episode, stale)
             synchronized(openLock) {
@@ -1204,7 +1317,7 @@ class PlayerActivity : Screen() {
                 else o.also { inFlightOpened += it }
             }
         }) { r ->
-            if (opening === attempt) opening = null
+            if (opening === s) opening = null
             val o = r.getOrNull()
             if (o != null) synchronized(openLock) { inFlightOpened.remove(o) }
             if (closeStaleOpen(o, stale())) return@background
@@ -1212,19 +1325,10 @@ class PlayerActivity : Screen() {
                 android.util.Log.w("Alder", "source ${at + 1}/${sources.size} didn't open", r.exceptionOrNull())
                 startAt = position
                 started = false
-                val failure = r.exceptionOrNull()?.let(::failureOf) ?: Failure.OTHER
-                if (paused || stopped) {
-                    pendingForegroundAction = { next(failure) }
-                    return@background
-                }
-                return@background next(failure)
+                return@background next(r.exceptionOrNull()?.let(::failureOf) ?: Failure.OTHER)
             }
             opened = o
-            openedFor = attempt
-            if (paused || stopped) {
-                pendingForegroundAction = { load(position, message, play) }
-                return@background
-            }
+            openedFor = s
             load(position, message, play)
         }
     }
@@ -1234,7 +1338,7 @@ class PlayerActivity : Screen() {
      * other app plays it. False when no app on the TV opens video. Its answer comes back in [onActivityResult].
      */
     private fun handOff(s: Opened, position: Long, app: String): Boolean {
-        checkpoint.onHandOffStarted()
+        handedOff = true
         startAt = position
         // The chosen app, or Android's Open with list if it was uninstalled since.
         val pick = app.takeIf { a -> ExternalPlayer.installed(this).any { it.first == a } }
@@ -1246,8 +1350,6 @@ class PlayerActivity : Screen() {
             true
         } catch (e: android.content.ActivityNotFoundException) {
             android.util.Log.i("Alder", "no other video player", e)
-            checkpoint.onHandOffCancelled()
-            externalUnavailable = true
             false
         }
     }
@@ -1262,23 +1364,13 @@ class PlayerActivity : Screen() {
         val item = item
         val duration = told.takeIf { it > 0 } ?: item?.optJSONObject("state")?.optLong("duration") ?: 0L
         android.util.Log.i("Alder", "other player stopped at $position of $duration")
-        val canCommit = item != null && position > 0 && duration > 0 && !isLiveType(type) && !(episodic && !plausibleEpisode(duration))
-        checkpoint.commitExternal(canCommit) {
-            val current = item!!
-            val nextId = nextVideo(onlyAired = false)?.id ?: intent.getStringExtra("nextVideoId")
-            commitStopCheckpoint(
-                record = {
-                    Library.record(current, videoId, position, duration, (position - startAt).coerceAtLeast(0))
-                    val videos = meta?.videos
-                    if (videos != null && current.optJSONObject("state")?.optInt("flaggedWatched") == 1) Library.markWatched(current, videos, videoId)
-                    current
-                },
-                nextVideoId = nextId,
-                push = { snapshot ->
-                    watched = true
-                    push(snapshot)
-                },
-            )
+        if (item != null && position > 0 && duration > 0 && !isLiveType(type) && !(episodic && !plausibleEpisode(duration))) {
+            Library.record(item, videoId, position, duration, (position - startAt).coerceAtLeast(0))
+            val videos = meta?.videos
+            if (videos != null && item.optJSONObject("state")?.optInt("flaggedWatched") == 1) Library.markWatched(item, videos, videoId)
+            Library.stopped(item, nextVideo(onlyAired = false)?.id ?: intent.getStringExtra("nextVideoId"))
+            watched = true
+            push()
         }
         finish()
     }
@@ -1291,36 +1383,72 @@ class PlayerActivity : Screen() {
         retries = 0
         asHls = false
         audioPicked = false
-        audioChosenByViewer = false
         subsPicked = false
         failedAudio.clear()
+        resumeRetries = 0
+        resumeProgressAt = 0L
+        startWaitCount = 0
+        lastStartBuffered = 0L
+        downscaled = false
+        downscaleAt = 0L
+    }
+
+    /** How many leading sources are the wanted language or the English/original fallback (the rest are other dubs).
+     *  A timeout never crosses this line, so a slow source is not swapped for a different language. With no such
+     *  source at all, every source is allowed, so something always plays. */
+    private fun playbackLanguageLimit(): Int {
+        val want = wantAudio.takeIf { it.isNotBlank() }
+        val preferred = sources.count { s ->
+            val l = s.audioLanguages
+            (want != null && l.any { Languages.match(it, want) > 0 }) || l.isEmpty() || l.any { Languages.same(it, "en") }
+        }
+        return if (preferred == 0) sources.size else preferred
+    }
+
+    /**
+     * The dub languages for the playing title, as Audio-tab choices. Every source's language is collected and shown
+     * once per language (10 French sources collapse to a single "French" entry), plus "Original" for untagged sources.
+     * Picking a language plays the best source for it (see [PlaybackOrder.score]); empty when there is only the one
+     * default track (no language to choose), so the file's own audio tracks are shown instead.
+     */
+    private fun languageDubChoices(): List<TrackChoice> {
+        if (sources.size < 2) return emptyList()
+        val groups = LinkedHashMap<String, MutableList<Int>>()
+        sources.forEachIndexed { i, s ->
+            val langs = s.audioLanguages
+            if (langs.isEmpty()) groups.getOrPut("") { ArrayList() }.add(i)
+            else langs.distinct().forEach { groups.getOrPut(it) { ArrayList() }.add(i) }
+        }
+        // Fall back to the file's own audio tracks only when no source names a language; otherwise show the deduped
+        // language list (10 French sources still collapse to one "French" entry, alongside "Original" if any untagged).
+        if (groups.keys.none { it.isNotEmpty() }) return emptyList()
+        val choices = groups.entries.map { (code, indices) ->
+            val idx = indices.minByOrNull { i -> PlaybackOrder.score(sources[i]) } ?: indices.first()
+            val label = if (code.isEmpty()) "Original" else Languages.name(code)
+            TrackChoice(id = "dub:$idx", name = label, langCode = code.ifEmpty { null }, isSelected = at in indices)
+        }
+        android.util.Log.i("AlderStreams", "audio modal from ${sources.size} sources -> " +
+            choices.joinToString(" | ") { "${it.name}(${it.langCode ?: "orig"})@" + sources.getOrNull(it.id.removePrefix("dub:").toInt())?.height })
+        return choices
     }
 
     /** This source failed: the next one from the same second or, with none left, the list to choose from. */
     private fun next(reason: Failure) {
-        if (isFinishing || isDestroyed) return
-        if (paused || stopped) {
-            pendingForegroundAction = { next(reason) }
-            return
-        }
         main.removeCallbacks(startTimeout)
-        if (at + 1 == sources.size && resolvingStreams != null) {
-            if (failureWhileFindingSources != null) return
-            failureWhileFindingSources = reason
-            startAt = position()
-            lastPosition = startAt
-            started = false
-            prepared = false
-            player.stop()
-            showLoading(getString(R.string.finding_sources))
-            return
-        }
+        main.removeCallbacks(openTimeout)
         lastSourceFailure = reason
         FailureLog.record(FailureLog.Operation.PLAYBACK, reason)
         val position = position()
-        if (at + 1 < sources.size) {
+        // A slow, stalling or undecodable source must not make the player jump to another dub. On a timeout, network
+        // stall or decode/format failure, only advance within the wanted language and the English/original fallback;
+        // another language is reached only after a real failure, or by picking it in the source list.
+        val performance = reason == Failure.TIMEOUT || reason == Failure.NETWORK
+        val limit = if (performance || reason == Failure.FORMAT) playbackLanguageLimit() else sources.size
+        if (at + 1 < sources.size && (at >= limit || at + 1 < limit)) {
             at++
             resetSourceState()
+            // A performance-driven step down can climb back up once the link is stable again (see autoQuality).
+            if (performance) { downscaled = true; downscaleAt = System.currentTimeMillis() }
             return load(position, failureMessage(R.string.player_source_failed_next, reason, advice = false))
         }
         if (isTrailer) {
@@ -1362,13 +1490,51 @@ class PlayerActivity : Screen() {
     private var subsPicked = false
     private var audioGroups: List<Tracks.Group> = emptyList()
     private val failedAudio = mutableSetOf<Format>()
+    /** Source indices whose audio failed to play this title; the same-dub fallback skips them (see switchDubForAudio). */
+    private val audioDead = mutableSetOf<Int>()
+
+    // Embedded audio discovered on OTHER sources by the background [AudioProbe] (the playing source's own tracks are
+    // read live from [audioGroups]); the audio menu merges these in so every source's audio is offered. A pick here
+    // switches to that source and selects the track once it loads.
+    private class ProbedAudio(val sourceIndex: Int, val lang: String?, val label: String?)
+    private val probedAudioLock = Any()
+    private var probedAudio: List<ProbedAudio> = emptyList()
+    private var probesStarted = false
+    private var pendingProbeAudio: String? = null
+
+    /** Reads each built-in source's embedded audio tracks off the main thread so the audio menu can offer every
+     *  source's languages, not only the one playing. Runs once per video; results refresh the next menu open. */
+    private fun startAudioProbes() {
+        synchronized(probedAudioLock) { if (probesStarted) return; probesStarted = true }
+        val brand = internalSourceName(this)
+        val targets = sources.withIndex().filter { it.value.title == brand && it.value.isVideo }
+        if (targets.size < 2) return
+        Thread({
+            val found = ArrayList<ProbedAudio>()
+            for ((idx, s) in targets) {
+                if (isFinishing || isDestroyed) break
+                // A probe that times out or fails is retried, so a slow source still contributes its dubs to the menu.
+                var tracks: List<AudioProbe.Track> = emptyList()
+                for (attempt in 1..PROBE_RETRIES) {
+                    tracks = runCatching { AudioProbe.extract(this, s.url, s.headers, s.url.contains(".m3u8", ignoreCase = true)) }
+                        .onFailure { android.util.Log.w("Alder", "audio probe #$idx attempt $attempt failed", it) }
+                        .getOrDefault(emptyList())
+                    if (tracks.isNotEmpty() || isFinishing || isDestroyed) break
+                    if (attempt < PROBE_RETRIES) runCatching { Thread.sleep(700) }
+                }
+                for (t in tracks) if (t.lang != null || !t.label.isNullOrBlank()) found.add(ProbedAudio(idx, t.lang, t.label))
+            }
+            synchronized(probedAudioLock) { probedAudio = found }
+            android.util.Log.i("AlderStreams", "audio probes done across ${targets.size} sources: " +
+                found.groupBy { it.sourceIndex }.map { (idx, ts) -> "#$idx[" + ts.joinToString(",") { "${it.label ?: "?"}(${it.lang ?: "?"})" } + "]" }.joinToString(" "))
+        }, "audio-probe-driver").start()
+    }
 
     private fun bestAudio(groups: List<Tracks.Group>): Tracks.Group? {
         val supported = groups.filter { it.isTrackSupported(0) }
         if (supported.isEmpty()) return null
         val lossless = if (decodeAudio || retryWithPcm) ({ _: Format -> false }) else losslessOutput(this, player.audioAttributes)
-        val required = requiredAudioLanguage
-        val best = bestAudioFormat(supported.map { it.getTrackFormat(0) }, required ?: wantAudio, failedAudio, required != null, lossless)
+        val best = bestAudioFormat(supported.map { it.getTrackFormat(0) }, wantAudio, failedAudio, lossless)
         return supported.firstOrNull { it.getTrackFormat(0) === best }
     }
 
@@ -1379,11 +1545,9 @@ class PlayerActivity : Screen() {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .setOverrideForType(TrackSelectionOverride(track.mediaTrackGroup, (0 until track.length).toList())).build()
         }
-        if (shouldSeekOnAudioRetry(player.isCurrentMediaItemLive, player.isCurrentMediaItemSeekable)) {
-            player.seekTo(resume)
-        }
+        if (!player.isCurrentMediaItemLive) player.seekTo(resume)
         player.prepare()
-        if (!started && !stopped && !paused) {
+        if (!started && !stopped) {
             main.removeCallbacks(startTimeout)
             main.postDelayed(startTimeout, startWait)
         }
@@ -1395,35 +1559,8 @@ class PlayerActivity : Screen() {
             .firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
             ?.let { passthroughOutput(this, player.audioAttributes)(it.getTrackFormat(0)) } == true
 
-    private fun isLive() = isLiveType(type) || player.isCurrentMediaItemLive
-
-    private fun updateSpeedAvailability() {
-        val live = isLive()
-        val available = isSpeedAvailable(isTrailer = isTrailer, isLive = live)
-        if (::speedCell.isInitialized) {
-            if (!available && speedButton.isFocused) playPause.requestFocus()
-            speedCell.visibility = if (available) View.VISIBLE else View.GONE
-            speedButton.isEnabled = available
-            speedButton.isFocusable = available
-        }
-        if (!available && (speed != 1f || player.playbackParameters.speed != 1f)) {
-            val reopen = speed != 1f && selectedTrackPassesAudio() && player.isCurrentMediaItemSeekable && !live
-            speed = 1f
-            player.setPlaybackSpeed(1f)
-            if (::speedButton.isInitialized) {
-                speedButton.text = speedLabel(1f)
-                speedButton.setTextColor(TEXT)
-            }
-            if (reopen) {
-                player.stop()
-                retryAudio(null, "Audio reopened for 1× playback")
-            }
-        }
-    }
-
     /** The speeds in the shared glass list, the one in use ticked and focused; picking one plays at it. */
     private fun openSpeedMenu() {
-        if (!isSpeedAvailable(isTrailer = isTrailer, isLive = isLive())) return
         val note = if (passthroughOut || (speed != 1f && selectedTrackPassesAudio()))
             getString(R.string.player_speed_passthrough_note) else null
         choose(getString(R.string.player_speed), SPEEDS.map(::speedLabel), message = note,
@@ -1438,43 +1575,17 @@ class PlayerActivity : Screen() {
      * back at 1x a stream the route can pass is reopened as it is again.
      */
     private fun applySpeed(to: Float) {
-        when (resolveSpeedChange(
-            isTrailer = isTrailer,
-            isLive = isLive(),
-            seekable = player.isCurrentMediaItemSeekable,
-            currentSpeed = speed,
-            targetSpeed = to,
-            passthroughOut = passthroughOut,
-            trackPassesAudio = selectedTrackPassesAudio(),
-        )) {
-            SpeedChangeAction.UNAVAILABLE -> {
-                updateSpeedAvailability()
-                return
-            }
-            SpeedChangeAction.BLOCKED_UNSEEKABLE_PASSTHROUGH -> {
-                canSeek()
-                speedButton.text = speedLabel(speed)
-                speedButton.setTextColor(if (speed != 1f) TUNGSTEN else TEXT)
-                return
-            }
-            SpeedChangeAction.APPLY_IN_PLACE -> {
-                speedButton.text = speedLabel(to)
-                speedButton.setTextColor(if (to != 1f) TUNGSTEN else TEXT)
-                if (to == speed) return
-                speed = to
-                Settings.pickedInPlayer(this, metaId, speed = to)
-                player.setPlaybackSpeed(speed)
-            }
-            SpeedChangeAction.REOPEN_AUDIO_AND_APPLY -> {
-                speedButton.text = speedLabel(to)
-                speedButton.setTextColor(if (to != 1f) TUNGSTEN else TEXT)
-                speed = to
-                Settings.pickedInPlayer(this, metaId, speed = to)
-                player.stop()
-                retryAudio(null, "Audio reopened for ${speedLabel(speed)} playback")
-                player.setPlaybackSpeed(speed)
-            }
+        speedButton.text = speedLabel(to)
+        speedButton.setTextColor(if (to != 1f) TUNGSTEN else TEXT)
+        if (to == speed) return
+        val reopen = if (to != 1f) passthroughOut else selectedTrackPassesAudio()
+        speed = to
+        Settings.pickedInPlayer(this, metaId, speed = to)
+        if (reopen) {
+            player.stop()
+            retryAudio(null, "Audio reopened for ${speedLabel(speed)} playback")
         }
+        player.setPlaybackSpeed(speed)
     }
 
     private val tickTask = Runnable { tick() }
@@ -1486,62 +1597,64 @@ class PlayerActivity : Screen() {
             showStillWatching(null)
         }
         record()
+        autoQuality()
         if (++ticks % 6 == 0) push()
         main.postDelayed(tickTask, TICK)
+    }
+
+    /** Auto quality, the other half of [stalled]: once a downscale has played stably for [STABLE_MS], try the next
+     *  quality up (same dub). A fresh stall will drop it again, so it tracks the link like YouTube/Netflix. */
+    private fun autoQuality() {
+        if (!downscaled) return
+        val now = System.currentTimeMillis()
+        val lastStall = stalls.lastOrNull() ?: 0L
+        val stable = now - lastStall > STABLE_MS && now - downscaleAt > STABLE_MS &&
+            player.playbackState == Player.STATE_READY && player.playWhenReady && player.totalBufferedDuration > 5_000
+        if (!stable) return
+        switchQuality(-1, "stable") // no-op if already at the top quality of this dub
+        downscaled = false
+        downscaleAt = 0L
     }
 
     override fun onStart() {
         super.onStart()
         stopped = false
-    }
-
-    override fun onResume() {
-        super.onResume()
-        paused = false
-        stopped = false
-        val shouldResume = checkpoint.consumeResumeOnReturn(isFinishing, isDestroyed, prepared)
-        if (!::status.isInitialized || isFinishing || isDestroyed || handedOff) return
-        checkpoint.onResume(isFinishing)
-        pendingForegroundAction?.let { action ->
-            pendingForegroundAction = null
-            action()
-            return
-        }
         if (prepared) {
-            lastPosition = position()
-            if (shouldResume) {
-                if (player.playbackState == Player.STATE_IDLE) player.prepare()
+            lastPosition = player.currentPosition
+            // Left before the picture showed: nothing was seen, so it goes on, with a fresh START_WAIT.
+            if (!started && !handedOff && !isTrailer) {
                 player.play()
-                // Left before the picture showed: nothing was seen, so it gets a fresh START_WAIT.
-                if (!started && !isTrailer) {
-                    main.removeCallbacks(startTimeout)
-                    main.postDelayed(startTimeout, startWait)
-                }
+                main.removeCallbacks(startTimeout)
+                main.postDelayed(startTimeout, startWait)
             }
             if (!isTrailer) {
-                main.removeCallbacks(tickTask)
                 main.postDelayed(tickTask, TICK)
-                main.removeCallbacks(skipTask)
                 main.post(skipTask)
             }
-            if (loading.visibility == View.VISIBLE && player.playbackState == Player.STATE_BUFFERING) {
-                main.removeCallbacks(loadingTask)
+            if (loading.visibility == View.VISIBLE && player.playbackState == Player.STATE_BUFFERING)
                 main.post(loadingTask)
-            }
         }
     }
 
-    private fun record(): JSONObject? {
+    /** The name shown in the background-playback notification (lock screen, Recents media). */
+    private fun titleForNotification(): String =
+        item?.optString("name")?.takeIf { it.isNotBlank() }
+            ?: intent.getStringExtra("name")?.takeIf { it.isNotBlank() }
+            ?: Branding.name(this)
+
+    private fun record() {
         // Nothing is saved until a picture shows: a source that never starts would otherwise reset the resume point.
         // Live TV has no progress to keep, nor does a channel or event whose stream doesn't say it's live.
-        if (isTrailer || !started || player.isCurrentMediaItemLive || isLiveType(type)) return null
-        if (episodic && !plausibleEpisode(player.duration)) return null
-        val item = item ?: return null
+        if (isTrailer || !started || player.isCurrentMediaItemLive || isLiveType(type)) return
+        if (episodic && !plausibleEpisode(player.duration)) return
+        val item = item ?: return
         val position = player.currentPosition
-        val duration = player.duration.takeIf { it > 0 } ?: return null
+        val duration = player.duration.takeIf { it > 0 } ?: return
         // Only real viewing counts as watched time: a seek moves the position by more than a tick allows.
         val played = (position - lastPosition).takeIf { it in 1..TICK * 2 } ?: 0
         lastPosition = position
+        watchPendingMs += played
+        if (watchPendingMs >= WATCH_SLICE_MS) flushWatch(false)
         Library.record(item, videoId, position, duration, played)
         val videos = meta?.videos
         if (!tickedWatched && videos != null && item.optJSONObject("state")?.optInt("flaggedWatched") == 1) {
@@ -1552,7 +1665,41 @@ class PlayerActivity : Screen() {
         // If credits timing (outroAt) is known, wait until outroAt before showing Up next.
         val shouldShowUpNext = if (outroAt > 0) position >= outroAt else duration - position < upNextWindow(duration)
         if (!upNextDismissed && upNextPanel.visibility != View.VISIBLE && shouldShowUpNext) showUpNext()
-        return item
+    }
+
+    /** Sends the watched slice accumulated so far to our stats. `start` counts one play; `completed` marks the end. */
+    private fun flushWatch(completed: Boolean) {
+        val seconds = (watchPendingMs / 1000L).toInt()
+        val done = completed || watchCompleted
+        watchPendingMs = 0
+        if (seconds <= 0) { if (done) watchCompleted = false; return }
+        val s = sources.getOrNull(at)
+        val url = s?.url.orEmpty()
+        val src = when { s?.torrent != null -> "torrent"; url.contains(".m3u8") -> "hls"; url.endsWith(".mpd") -> "dash"; else -> "http" }
+        val addon = s?.title?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9.-]{1,100}")) }
+        val name = meta?.name ?: intent.getStringExtra("name").orEmpty()
+        val start = !watchStarted
+        watchStarted = true
+        watchCompleted = false
+        val key = statsKey; val t = type; val id = videoId
+        background({ Stremio.reportActivity(key, seconds, t, id, name, start, done, src, addon) }) {}
+    }
+
+    /**
+     * Reports a playback failure to our stats (event="error"), so the operator's Errors and Errors-per-100-plays
+     * reflect what the player actually hit. [critical] marks a source that could not be played at all (we skipped
+     * to the next one); a retry that later recovers is a non-critical blip.
+     */
+    private fun reportError(failure: Failure, critical: Boolean) {
+        val key = statsKey
+        if (key.isBlank()) return
+        val s = sources.getOrNull(at)
+        val url = s?.url.orEmpty()
+        val src = when { s?.torrent != null -> "torrent"; url.contains(".m3u8") -> "hls"; url.endsWith(".mpd") -> "dash"; else -> "http" }
+        val addon = s?.title?.lowercase()?.takeIf { it.matches(Regex("[a-z0-9.-]{1,100}")) }
+        val name = meta?.name ?: intent.getStringExtra("name").orEmpty()
+        val t = type; val id = videoId
+        background({ Stremio.reportActivity(key, 0, t, id, name, false, false, src, addon, event = "error", code = failure.name, critical = critical) }) {}
     }
 
     /** The episode after this one, or null for a film, the last episode, or before the episode list is in. */
@@ -1563,16 +1710,163 @@ class PlayerActivity : Screen() {
         return if (onlyAired && next != null && !isEpisodeAired(next.released)) null else next
     }
 
+    /** The current dub's sources, best quality first (same audio language; all untagged for the Original audio).
+     *  Sources whose audio failed this title are left out so the quality ladder never bounces back into them. */
+    private fun dubPeers(): List<Int> {
+        val langs = sources.getOrNull(at)?.audioLanguages ?: return emptyList()
+        return sources.indices.filter { it !in audioDead && sources[it].audioLanguages == langs }
+            .sortedBy { PlaybackOrder.score(sources[it]) }
+    }
+
+    private fun atLowestQuality(): Boolean {
+        val peers = dubPeers(); val pos = peers.indexOf(at)
+        return pos < 0 || pos >= peers.size - 1
+    }
+
+    /** Switch to another quality of the SAME dub, [step] lower (+1) or higher (-1). False at the end of the ladder. */
+    private fun switchQuality(step: Int, reason: String): Boolean {
+        val peers = dubPeers(); val pos = peers.indexOf(at)
+        if (pos < 0) return false
+        val target = peers.getOrNull(pos + step) ?: return false
+        if (target == at) return false
+        val resume = position()
+        if (offeringLower) dismissStall()
+        at = target
+        switchGraceUntil = System.currentTimeMillis() + 6_000L
+        resetSourceState()
+        android.util.Log.i("AlderStreams", "adaptive quality -> #${target} ${sources[target].height}p ($reason) at ${resume / 1000}s")
+        load(resume)
+        return true
+    }
+
+    /**
+     * Every audio track of the current source failed to play. The picture can still be fine, so before next() moves
+     * the viewer to another language, play the same dub from another source: the other sources with the same audio
+     * language, best quality first, skipping any already tried this title. Returns true if one was loaded.
+     */
+    private fun switchDubForAudio(reason: Failure): Boolean {
+        val langs = sources.getOrNull(at)?.audioLanguages ?: return false
+        val target = sources.indices
+            .filter { it != at && it !in audioDead && sources[it].audioLanguages == langs }
+            .minByOrNull { PlaybackOrder.score(sources[it]) } ?: return false
+        val resume = position()
+        audioDead += at
+        at = target
+        switchGraceUntil = System.currentTimeMillis() + 6_000L
+        resetSourceState()
+        android.util.Log.i("AlderStreams", "audio dead in #$at; same-dub fallback -> #$target ${sources[target].height}p ($reason) at ${resume / 1000}s")
+        load(resume, failureMessage(R.string.player_source_failed_next, reason, advice = false))
+        return true
+    }
+
+    /**
+     * The current source's own audio is fully dead but its video is fine. Keep playing THIS video and borrow the
+     * audio from another source of the SAME dub (same audio language), best quality first, skipping any already
+     * tried. Returns true if a borrow was set up (load() then rebuilds a merged video+audio source); false when
+     * there is no donor, after falling back to a plain source switch.
+     */
+    private fun borrowAudioFromSameDub(reason: Failure): Boolean {
+        if (borrowedFrom != null) return true
+        val current = sources.getOrNull(at) ?: return false
+        val langs = current.audioLanguages
+        val donor = sources.indices
+            .filter { it != at && it !in audioDead && sources[it].audioLanguages == langs }
+            .minByOrNull { PlaybackOrder.score(sources[it]) }
+            ?: return switchDubForAudio(reason) // no same-dub donor left: switch source as before
+        val donorStream = sources[donor]
+        borrowedFor = donorStream
+        val resume = position()
+        val stale = { destroyed || isFinishing || isDestroyed || sources.getOrNull(at) !== current || borrowedFor !== donorStream }
+        fun useDonor(o: Opened) {
+            if (closeStaleOpen(o, stale())) return
+            borrowedFrom = donor
+            borrowedOpened = o
+            borrowedFor = null
+            borrowVideoFor = at
+            borrowApplied = false
+            switchGraceUntil = System.currentTimeMillis() + 6_000L
+            android.util.Log.i("AlderStreams", "borrow audio from #$donor ${donorStream.height}p for video #$at ($reason) at ${resume / 1000}s")
+            load(resume, failureMessage(R.string.player_source_failed_next, reason, advice = false))
+        }
+        if (donorStream.opensAtOnce) {
+            val o = try {
+                donorStream.open(this)
+            } catch (e: Exception) {
+                android.util.Log.w("Alder", "audio donor didn't open", e)
+                borrowedFor = null
+                audioDead += donor
+                return switchDubForAudio(reason)
+            }
+            useDonor(o)
+            return true
+        }
+        val episode = if (isTrailer || type == "movie" || isLiveType(type)) null else {
+            meta?.videos?.firstOrNull { it.id == videoId && it.season >= 0 && it.episode > 0 }
+                ?.let { it.season to it.episode }
+                ?: episodeNumbers(videoId)
+                ?: intent.getStringExtra("episode")?.substringBefore("  ·  ")?.let(::parseEpisodeLabel)
+        }
+        background({
+            val o = donorStream.open(applicationContext, episode, stale)
+            synchronized(openLock) { if (closeStaleOpen(o, stale())) null else o.also { inFlightOpened += it } }
+        }) { r ->
+            val o = r.getOrNull()
+            if (o != null) synchronized(openLock) { inFlightOpened.remove(o) }
+            if (closeStaleOpen(o, stale())) return@background
+            if (o == null) {
+                android.util.Log.w("Alder", "audio donor didn't open", r.exceptionOrNull())
+                borrowedFor = null
+                audioDead += donor
+                if (!switchDubForAudio(reason)) { startAt = resume; started = false; next(reason) }
+                return@background
+            }
+            useDonor(o)
+        }
+        return true
+    }
+
+    /** Stop borrowing audio and release the donor; the current source plays on with its own audio again. */
+    private fun clearBorrow() {
+        borrowedOpened?.close()
+        borrowedOpened = null
+        borrowedFrom = null
+        borrowVideoFor = null
+        borrowedFor = null
+        borrowApplied = false
+    }
+
+    /**
+     * While borrowing, the merged source offers this video plus the donor's audio. Force this source's video and the
+     * donor's audio: the current source is added first, so its video group precedes the donor's, and the donor's
+     * audio is the last audio group. Idempotent (guarded by [borrowApplied]).
+     */
+    private fun applyBorrowedAudio(tracks: Tracks) {
+        val video = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO } ?: return
+        val audio = tracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        val donor = audio.lastOrNull() ?: return
+        audioGroups = audio
+        val donorTracks = (0 until donor.length).filter { donor.isTrackSupported(it) }.ifEmpty { listOf(0) }
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(video.mediaTrackGroup, (0 until video.length).toList()))
+            .setOverrideForType(TrackSelectionOverride(donor.mediaTrackGroup, donorTracks))
+            .build()
+        audioPicked = true
+        android.util.Log.i("AlderStreams", "borrow applied: video #$at + audio #${borrowedFrom} (${donorTracks.size} donor tracks)")
+    }
+
     private fun stalled() {
         val now = System.currentTimeMillis()
+        if (now < switchGraceUntil) return // just switched quality: let the new source buffer before judging it
         stalls.addLast(now)
         while (stalls.first() < now - 60_000) stalls.removeFirst()
         // Download speed against the file's bitrate tells a slow link (speed below bitrate) from a short buffer.
-        val size = currentSource?.stream?.size ?: 0L
+        val size = sources.getOrNull(at)?.size ?: 0L
         val fileKbps = if (size > 0 && player.duration > 0) size * 8 / player.duration else -1
         android.util.Log.i("Alder", "stall: download ${DefaultBandwidthMeter.getSingletonInstance(this).bitrateEstimate / 1000} kbps, " +
             "file $fileKbps kbps, buffered ${player.totalBufferedDuration} ms, heap ${Runtime.getRuntime().maxMemory() shr 20} MB")
-        val height = sources[at].stream.height
+        // Auto quality: a stall drops one quality step in the SAME dub at once (never another dub).
+        if (!atLowestQuality() && switchQuality(1, "stall")) { downscaled = true; downscaleAt = now; return }
+        val height = sources[at].height
         if (stalls.size != 3 || offeringLower || upNextPanel.visibility == View.VISIBLE || lowerSourceHeight(height) == null) return
         showStall(height)
     }
@@ -1597,7 +1891,7 @@ class PlayerActivity : Screen() {
             addView(actions, wrap().apply { topMargin = dp(12) })
             lowerButton.post { lowerButton.requestFocus() }
         }
-        stallPanel.addView(card, FrameLayout.LayoutParams(dp(460), -2, Gravity.BOTTOM or Gravity.END).apply {
+        stallPanel.addView(withClose(card) { dismissStall() }, FrameLayout.LayoutParams(dp(460), -2, Gravity.BOTTOM or Gravity.END).apply {
             rightMargin = dp(PAD); bottomMargin = dp(48)
         })
         stallPanel.visibility = View.VISIBLE
@@ -1610,7 +1904,6 @@ class PlayerActivity : Screen() {
     }
 
     private fun showSourceError(reason: Failure) {
-        prepared = false
         stallPanel.removeAllViews()
         val card = column(Gravity.START,
             caps(R.string.player_source_failed, TUNGSTEN),
@@ -1620,7 +1913,7 @@ class PlayerActivity : Screen() {
             setPadding(dp(18), dp(18), dp(18), dp(18))
             background = videoGlass(14)
         }
-        stallPanel.addView(card, FrameLayout.LayoutParams(dp(310), -2, Gravity.BOTTOM or Gravity.END).apply {
+        stallPanel.addView(withClose(card) { dismissStall() }, FrameLayout.LayoutParams(dp(310), -2, Gravity.BOTTOM or Gravity.END).apply {
             rightMargin = dp(PAD); bottomMargin = dp(48)
         })
         stallPanel.visibility = View.VISIBLE
@@ -1629,11 +1922,11 @@ class PlayerActivity : Screen() {
 
     /** Continue at the same second with one quality step lower. */
     private fun lowerQuality() {
-        val height = sources[at].stream.height
+        val height = sources[at].height
         val lower = lowerSourceHeight(height) ?: return
         startActivity(Intent(this, StreamsActivity::class.java).putExtras(intent).apply {
             removeExtra("picked"); removeExtra("pick")
-        }.putExtra("maxHeight", lower).putExtra("startOver", false).putExtra("resumeAt", player.currentPosition))
+        }.putExtra("maxHeight", lower).putExtra("resumeAt", player.currentPosition))
         finish()
     }
 
@@ -1655,7 +1948,7 @@ class PlayerActivity : Screen() {
             addView(text("S${next.season} E${next.episode}", SMALL, color = TEXT_2).onArt(), wrap().apply { topMargin = dp(5) })
             addView(playNext, wrap().apply { topMargin = dp(16) })
         }
-        upNextPanel.addView(content, FrameLayout.LayoutParams(dp(360), -2, Gravity.BOTTOM or Gravity.END).apply {
+        upNextPanel.addView(withClose(content) { dismissUpNext() }, FrameLayout.LayoutParams(dp(360), -2, Gravity.BOTTOM or Gravity.END).apply {
             rightMargin = dp(PAD); bottomMargin = dp(68)
         })
         upNextPanel.visibility = View.VISIBLE
@@ -1724,7 +2017,7 @@ class PlayerActivity : Screen() {
             addView(text(why, SMALL, color = TEXT_2).onArt(), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
             addView(actions, wrap().apply { topMargin = dp(16) })
         }
-        stillPanel.addView(content, FrameLayout.LayoutParams(dp(500), -2, Gravity.BOTTOM or Gravity.END).apply {
+        stillPanel.addView(withClose(content) { leaveStillWatching(resume = false) }, FrameLayout.LayoutParams(dp(500), -2, Gravity.BOTTOM or Gravity.END).apply {
             rightMargin = dp(PAD); bottomMargin = dp(68)
         })
         play.requestFocus()
@@ -1772,20 +2065,11 @@ class PlayerActivity : Screen() {
         window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 
-    private fun commitPauseCheckpoint() {
-        val nextId = nextVideo(onlyAired = false)?.id ?: intent.getStringExtra("nextVideoId")
-        commitStopCheckpoint(
-            record = { (if (started) record() else null) ?: item },
-            nextVideoId = nextId,
-            push = ::push,
-        )
-    }
-
-    private fun push(snapshot: JSONObject? = item?.let { JSONObject(it.toString()) }) {
+    private fun push() {
         if (isTrailer || !watched || player.isCurrentMediaItemLive || isLiveType(type)) return
         val key = authKey ?: return
-        val copy = snapshot ?: return
-        ProgressSaves.keep(key, copy, provisionalProgress)
+        val snapshot = item?.let { JSONObject(it.toString()) } ?: return
+        ProgressSaves.keep(key, snapshot, provisionalProgress)
         background({ syncWatchProgress(key) }) { result ->
             result.getOrNull()?.let { failure ->
                 android.widget.Toast.makeText(this, failureMessage(R.string.progress_saved_on_tv, failure, source = "Stremio", advice = false),
@@ -1976,7 +2260,6 @@ class PlayerActivity : Screen() {
     private lateinit var playPause: TextView
     private lateinit var audioButton: TextView
     private lateinit var speedButton: TextView
-    private lateinit var speedCell: FrameLayout
     private lateinit var trackStatus: TextView // "English  ·  Spanish subtitles", under the bar whenever the controls are up
     private lateinit var nextCell: FrameLayout
     private lateinit var playerLogo: ImageView
@@ -2076,6 +2359,20 @@ class PlayerActivity : Screen() {
                     if (player.playWhenReady) player.pause() else player.play()
                 }
             }
+            onDrag = { fraction, done ->
+                val duration: Long = player.duration
+                if (duration != C.TIME_UNSET && duration > 0 && !player.isCurrentMediaItemLive && canSeek()) {
+                    scrubTo = (fraction * duration).toLong().coerceIn(0L, maxOf(0L, duration - 1_000L))
+                    updateProgress()
+                    main.removeCallbacks(hideTask)
+                    if (done) {
+                        player.seekTo(scrubTo)
+                        scrubTo = -1
+                        updateProgress()
+                        if (player.playWhenReady) main.postDelayed(hideTask, HIDE)
+                    }
+                }
+            }
             setOnKeyListener { _, code, event ->
                 val current = if (scrubTo >= 0) scrubTo else player.currentPosition
                 if (chapterSnapMode) {
@@ -2140,7 +2437,8 @@ class PlayerActivity : Screen() {
         }
 
         audioButton = button(getString(R.string.player_audio_subtitles), R.drawable.ic_subtitles) { openOptions() }
-        val streamButton = button(getString(R.string.player_change_stream), R.drawable.ic_layers) { changeStream() }
+        // Opens the Audio tab (dub languages); the language icon fits picking an audio track better than the old layers icon.
+        val streamButton = button(getString(R.string.player_change_stream), R.drawable.ic_language) { openOptions(1) }
         // Shows the speed itself rather than an icon; OK opens the list of speeds above it.
         speedButton = button(getString(R.string.player_speed), 0) { openSpeedMenu() }.apply {
             text = speedLabel(speed)
@@ -2159,16 +2457,15 @@ class PlayerActivity : Screen() {
         }
         val nextButton = button(getString(R.string.player_next_episode), R.drawable.ic_next_episode) { playNext() }
         val infoButton = button(getString(R.string.player_info), R.drawable.ic_info) {
+            // Stay on the back stack so Back from the details page returns here, paused, instead of leaving the player.
             startActivity(Intent(this, DetailsActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra("type", type).putExtra("id", metaId)
                 .putExtra("name", intent.getStringExtra("name"))
                 .putExtra("poster", intent.getStringExtra("poster"))
                 .putExtra("background", intent.getStringExtra("background")))
-            finish()
         }
         nextCell = buttonCell(nextButton).apply { visibility = View.GONE }
-        speedCell = buttonCell(speedButton)
         val buttons = LinearLayout(this).apply {
             clipChildren = false // a focused button's label is wider than its cell
             clipToPadding = false
@@ -2177,8 +2474,8 @@ class PlayerActivity : Screen() {
                 addView(LinearLayout(context).apply {
                     clipChildren = false; clipToPadding = false
                     gravity = Gravity.END or Gravity.TOP
-                    addView(buttonCell(streamButton))
                     addView(buttonCell(audioButton))
+                    addView(buttonCell(streamButton))
                     addView(View(context).apply { setBackgroundColor(GLASS_EDGE) },
                         LinearLayout.LayoutParams(dp(1), dp(22)).apply { topMargin = dp(14); marginEnd = dp(10) })
                 }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -2190,7 +2487,7 @@ class PlayerActivity : Screen() {
                     gravity = Gravity.START or Gravity.TOP
                     addView(View(context).apply { setBackgroundColor(GLASS_EDGE) },
                         LinearLayout.LayoutParams(dp(1), dp(22)).apply { topMargin = dp(14); marginStart = dp(10) })
-                    addView(speedCell)
+                    addView(buttonCell(speedButton))
                     addView(nextCell)
                     addView(buttonCell(infoButton))
                 }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -2200,7 +2497,6 @@ class PlayerActivity : Screen() {
             button.nextFocusUpId = bar.id
         playPause.id = View.generateViewId()
         bar.nextFocusDownId = playPause.id
-        updateSpeedAvailability()
         return FrameLayout(this).apply {
             visibility = View.GONE
             alpha = 0f
@@ -2246,7 +2542,6 @@ class PlayerActivity : Screen() {
     }
 
     private fun refreshBadges(tracks: Tracks = player.currentTracks) {
-        updateSpeedAvailability()
         if (!::pauseBadges.isInitialized) return
         if (isTrailer) {
             pauseBadges.visibility = View.GONE
@@ -2262,7 +2557,7 @@ class PlayerActivity : Screen() {
         val videoWidth = player.videoFormat?.width?.takeIf { it > 0 }
             ?: tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }?.getTrackFormat(0)?.width ?: 0
         val badges = playerBadges(
-            stream = currentSource?.stream,
+            stream = sources.getOrNull(at),
             videoHeight = videoHeight,
             videoWidth = videoWidth,
             audioLanguage = audio?.language,
@@ -2271,6 +2566,8 @@ class PlayerActivity : Screen() {
             audioChannels = audio?.channelCount?.takeIf { it > 0 } ?: 0,
             subtitleLanguage = subLang,
         )
+        android.util.Log.i("AlderStreams", "badge: vf=${player.videoFormat?.width}x${player.videoFormat?.height} " +
+            "stream.height=${sources.getOrNull(at)?.height} -> ${badges.joinToString(",") { it.label }}")
         if (badges == shownBadges && pauseBadges.childCount > 0) return
         shownBadges = badges
         pauseBadges.removeAllViews()
@@ -2481,6 +2778,7 @@ class PlayerActivity : Screen() {
             shown = true
             view.subtitleView?.setBottomPaddingFraction(0.28f) // keep captions above the seek bar and buttons
             controls.visibility = View.VISIBLE
+            if (!inPip) backArrowView?.visibility = View.VISIBLE
             controls.enter(FOCUS_MS).alpha(1f).start()
             updateProgress()
             (focus ?: playPause).requestFocus()
@@ -2498,6 +2796,7 @@ class PlayerActivity : Screen() {
         controls.exit(ENTER_MS).alpha(0f).withEndAction {
             if (!shown) {
                 controls.visibility = View.GONE
+                backArrowView?.visibility = View.GONE
                 view.subtitleView?.setBottomPaddingFraction(0.08f)
             }
         }.start()
@@ -2554,6 +2853,121 @@ class PlayerActivity : Screen() {
         return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
     }
 
+    /**
+     * A phone's way in: one tap on the picture shows or hides the controls, a double tap on the left or right third
+     * skips back or forward [SKIP] ms. The controls' own buttons take their taps first; this sees only the rest.
+     */
+    private fun installTouch() {
+        // The readout for a swipe: brightness, volume or the time being sought to, over the middle of the picture.
+        val hud = text("", BODY, bold = true).onArt().apply {
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            background = glass(12)
+            visibility = View.GONE
+        }
+        screen.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        val hideHud = Runnable { hud.visibility = View.GONE }
+        fun readout(words: String) { hud.text = words; hud.visibility = View.VISIBLE; hud.removeCallbacks(hideHud); hud.postDelayed(hideHud, 700) }
+        val audio = getSystemService(AUDIO_SERVICE) as android.media.AudioManager
+        var swipe = 0 // 0 undecided, 1 brightness, 2 volume, 3 seek, -1 ignore
+        var startLevel = 0f
+        val detector = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean { swipe = 0; return true }
+            override fun onLongPress(e: MotionEvent) {
+                // Hold to play at 2x. Not over a panel, on live video, or on a passthrough track, which cannot change speed.
+                if (!started || swipe != 0 || options.visibility == View.VISIBLE || upNextPanel.visibility == View.VISIBLE ||
+                    stillPanel.visibility == View.VISIBLE || stallPanel.visibility == View.VISIBLE) return
+                if (!player.isPlaying || player.isCurrentMediaItemLive || passthroughOut || selectedTrackPassesAudio()) return
+                holdingFast = true
+                swipe = -1 // this touch is a hold now: its movement does not seek or change brightness
+                screen.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                player.setPlaybackSpeed(2f)
+                readout("2×")
+                hud.removeCallbacks(hideHud) // stays up while the finger is down
+            }
+            override fun onScroll(e1: MotionEvent?, e2: MotionEvent, distanceX: Float, distanceY: Float): Boolean {
+                if (e1 == null || !started || options.visibility == View.VISIBLE || upNextPanel.visibility == View.VISIBLE ||
+                    stillPanel.visibility == View.VISIBLE || stallPanel.visibility == View.VISIBLE) return false
+                if (swipe == 0) {
+                    val dx = e2.x - e1.x
+                    val dy = e2.y - e1.y
+                    // A drag that begins near a screen edge belongs to the system's back/home gestures and buttons,
+                    // not to the player: don't scrub there, so reaching those controls never seeks the film.
+                    swipe = swipeGesture(e1.x, e1.y, dx, dy, screen.width, screen.height, dp(28))
+                    if (swipe == 0) return true
+                    startLevel = when (swipe) {
+                        1 -> window.attributes.screenBrightness.takeIf { it >= 0f } ?: runCatching {
+                            android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) / 255f
+                        }.getOrDefault(0.5f)
+                        2 -> audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC).toFloat() / audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                        else -> 0f
+                    }
+                }
+                val up = (e1.y - e2.y) / (screen.height * 0.7f) // a swipe over 70% of the height covers the whole range
+                when (swipe) {
+                    1 -> {
+                        val level = (startLevel + up).coerceIn(0.02f, 1f)
+                        window.attributes = window.attributes.apply { screenBrightness = level }
+                        readout("☀  ${(level * 100).toInt()}%")
+                    }
+                    2 -> {
+                        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                        val level = (startLevel + up).coerceIn(0f, 1f)
+                        audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, Math.round(level * max), 0)
+                        readout("🔊  ${Math.round(level * 100)}%")
+                    }
+                    3 -> {
+                        if (!player.isCurrentMediaItemLive && canSeek()) {
+                            scrub((-distanceX / screen.width * 90_000).toLong()) // a swipe across the width is 90 seconds
+                            if (scrubTo >= 0) readout(clock(scrubTo))
+                        }
+                    }
+                }
+                return true
+            }
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (options.visibility == View.VISIBLE || upNextPanel.visibility == View.VISIBLE || stillPanel.visibility == View.VISIBLE) return false
+                if (shown) hideControls(force = true) else showControls(null)
+                return true
+            }
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (options.visibility == View.VISIBLE) return false
+                val third = screen.width / 3f
+                when {
+                    e.x < third -> scrub(-SKIP)
+                    e.x > 2 * third -> scrub(SKIP)
+                    else -> return false
+                }
+                // Say what the double tap did, as phone players do: the jump, and a small tick under the finger.
+                if (scrubTo >= 0) {
+                    readout(if (e.x < third) "−${SKIP / 1000} s" else "+${SKIP / 1000} s")
+                    screen.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                }
+                return true
+            }
+        })
+        screen.setOnTouchListener { _, event ->
+            // In picture-in-picture the window is the small floating one: a swipe meant for the system's PiP
+            // controls must not scrub or change brightness/volume, or it seeks the film and drops PiP. Leave
+            // the touches unhandled so the system's overlay (expand, close, play/pause) gets them.
+            if (inPip) return@setOnTouchListener false
+            val handled = detector.onTouchEvent(event)
+            if (holdingFast && (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL)) {
+                endFastHold()
+                hud.visibility = View.GONE
+            }
+            handled
+        }
+    }
+
+    /** A finger held on the picture plays at 2x until it lifts (touch only). [speed] stays the speed the person chose. */
+    private var holdingFast = false
+
+    private fun endFastHold() {
+        if (!holdingFast) return
+        holdingFast = false
+        if (::status.isInitialized) player.setPlaybackSpeed(speed)
+    }
+
     /** Moves the playing point by [by] ms; the seek itself waits until the presses stop (SEEK_SETTLE). */
     private fun scrub(by: Long) {
         val duration = player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: return
@@ -2601,10 +3015,7 @@ class PlayerActivity : Screen() {
             if (playAfterSources) player.play()
             return
         }
-        resolvingStreams?.cancel()
-        resolvingStreams = null
-        failureWhileFindingSources = null
-        sources = JSONArray(picked).objects().map { PlaybackSource(Stream.read(it)) }
+        sources = JSONArray(picked).objects().map(Stream::read)
         at = 0
         resetSourceState()
         intent.putExtra("picked", true) // as before: if it fails, say so and offer the list again
@@ -2620,7 +3031,7 @@ class PlayerActivity : Screen() {
     private lateinit var optionsElapsed: TextView
     private lateinit var optionsLeft: TextView
 
-    private fun openOptions() {
+    private fun openOptions(startTab: Int = 0) {
         hideControls(force = true)
         controls.visibility = View.GONE
         options.removeAllViews()
@@ -2636,6 +3047,14 @@ class PlayerActivity : Screen() {
         options.addView(sheet, FrameLayout.LayoutParams(sheetWidth, resources.displayMetrics.heightPixels - dp(54)).apply {
             leftMargin = dp(27); topMargin = dp(27)
         })
+        if (Handheld.isHandheld(this)) {
+            // No Back key on a phone: a close button over the sheet's corner, and a tap beside the sheet closes it too.
+            sheet.isClickable = true
+            options.setOnClickListener { closeOptions() }
+            options.addView(closeButton { closeOptions() }, FrameLayout.LayoutParams(dp(44), dp(44)).apply {
+                leftMargin = dp(27) + sheetWidth - dp(44) - dp(8); topMargin = dp(27) + dp(8)
+            })
+        }
 
         sheet.addView(text(R.string.player_audio_subtitles, SERIF_TITLE, serif = true), wrap())
         sheet.addView(text(listOfNotNull(pauseTitle.text.toString().takeIf { it.isNotBlank() },
@@ -2654,7 +3073,7 @@ class PlayerActivity : Screen() {
 
         val tabPills = mutableListOf<TextView>()
         val tabNames = listOf(R.string.tab_subtitles, R.string.tab_audio, R.string.tab_sync_style).map(::getString)
-        var currentTab = 0
+        var currentTab = startTab.coerceIn(0, 2)
 
         val panelsContainer = FrameLayout(this).apply {
             clipChildren = true
@@ -2888,8 +3307,7 @@ class PlayerActivity : Screen() {
             val check: View,
             val name: TextView,
             val tagText: TextView,
-            val badge: TextView,
-            var isSelected: Boolean,
+            val badge: TextView
         )
 
         fun createTrackRow(
@@ -2923,7 +3341,6 @@ class PlayerActivity : Screen() {
                 visibility = if (badgeText.isNotEmpty()) View.VISIBLE else View.GONE
             }
 
-            lateinit var holder: TrackRowHolder
             val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 isFocusable = true
@@ -2940,8 +3357,8 @@ class PlayerActivity : Screen() {
                         setColor(ROW_FOCUSED)
                         cornerRadius = dp(8).toFloat()
                         setStroke(dp(1), TUNGSTEN_RIM)
-                    } else trackRowRest(holder.isSelected)
-                    name.setTextColor(if (hasFocus || holder.isSelected) TEXT else TEXT_2)
+                    } else trackRowRest(isSelected)
+                    name.setTextColor(if (hasFocus || isSelected) TEXT else TEXT_2)
                 }
 
                 setOnKeyListener { _, keyCode, event ->
@@ -2960,14 +3377,16 @@ class PlayerActivity : Screen() {
                 setOnClickListener { onClick() }
             }
 
-            holder = TrackRowHolder(track, row, check, name, tagText, badge, isSelected)
-            return row to holder
+            return row to TrackRowHolder(track, row, check, name, tagText, badge)
         }
 
         // Subtitles tab setup
         val subHolders = mutableListOf<TrackRowHolder>()
         var quickTimingCard: LinearLayout? = null
         var quickTimingDivider: View? = null
+        // Subtitle picker level: null shows the language list, a language code shows the subtitles inside it.
+        var subLangFilter: String? = null
+        var pendingFocusFirst = false
 
         fun populateSubtitles() {
             val focusedTrackId = subHolders.firstOrNull { it.row.isFocused }?.track?.id
@@ -2978,14 +3397,11 @@ class PlayerActivity : Screen() {
             val texts = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.isTrackSupported(0) }
             val subs = texts.filterNot(::isAddonSub)
             val loaded = texts.firstOrNull(::isAddonSub)
-            var chosenSubIndex = selectedSubtitleTrackIndex(
-                disabled = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes,
-                addonSelected = loaded?.isSelected == true,
-                embeddedCount = subs.size,
-                embeddedSelectedIndex = subs.indexOfFirst { it.isSelected },
-                addonSubUrls = addonSubs.map { it.url },
-                chosenSubUrl = chosenSub?.url,
-            )
+            var chosenSubIndex = when {
+                C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes -> 0
+                loaded?.isSelected == true -> 1 + subs.size + addonSubs.indexOf(chosenSub)
+                else -> subs.indexOfFirst { it.isSelected } + 1
+            }
 
             val subChoices = mutableListOf<TrackChoice>()
             subChoices.add(TrackChoice("sub:0", getString(R.string.state_off), isSelected = chosenSubIndex == 0, isOff = true))
@@ -2999,7 +3415,6 @@ class PlayerActivity : Screen() {
                     Languages.code(sub.lang), isSelected = chosenSubIndex == 1 + subs.size + i))
             }
 
-            val (pinnedSubs, moreSubs) = partitionPinnedTracks(subChoices, Settings.subtitleLanguage(this), Settings.recentSubtitles(this))
             val initialChosenSub = subChoices.getOrNull(chosenSubIndex)
             var currentSelectedSubId = initialChosenSub?.id ?: "sub:0"
 
@@ -3050,7 +3465,6 @@ class PlayerActivity : Screen() {
                 subHolders.forEach { holder ->
                     val track = holder.track
                     val isSel = track.id == selectedId
-                    holder.isSelected = isSel
                     holder.check.visibility = if (isSel) View.VISIBLE else View.INVISIBLE
                     holder.name.setTextColor(if (isSel || holder.row.isFocused) TEXT else TEXT_2)
 
@@ -3089,52 +3503,95 @@ class PlayerActivity : Screen() {
                     i == 0 -> p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                     sub == null -> p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                         .setOverrideForType(TrackSelectionOverride(subs[i - 1].mediaTrackGroup, 0)).build()
-                    sub.url == chosenSub?.url && loaded != null -> p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    sub == chosenSub && loaded != null -> p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                         .setOverrideForType(TrackSelectionOverride(loaded.mediaTrackGroup, 0)).build()
-                    else -> { chosenSub = sub; subDelay = 0L; textRenderer?.offsetUs = 0L; selectAddonSub = true; attachSubtitleLive(sub); return }
+                    else -> { chosenSub = sub; subDelay = 0L; textRenderer?.offsetUs = 0L; selectAddonSub = true; load(position(), play = player.playWhenReady); return }
                 }
                 chosenSubIndex = i
                 currentSelectedSubId = track.id
                 updateSubSelection(track.id)
             }
 
-            if (pinnedSubs.isNotEmpty()) {
-                subtitlesPanel.addView(caps(R.string.tracks_pinned, TEXT_3), wrap().apply {
+            // Two-level picker: choose a language first, then the subtitle inside it. "Off" sits with the languages.
+            val selectedChoice = subChoices.firstOrNull { it.id == currentSelectedSubId }
+            val selectedLang = selectedChoice?.takeIf { !it.isOff }?.langCode
+            val offChoice = subChoices.firstOrNull { it.isOff }
+
+            if (subLangFilter == null) {
+                // One row per language, tagged with how many subtitles it has; the playing one first, then the profile's, then English.
+                val byLang = LinkedHashMap<String, MutableList<TrackChoice>>()
+                subChoices.filter { !it.isOff }.forEach { ch -> byLang.getOrPut(ch.langCode ?: "") { mutableListOf() }.add(ch) }
+                val langs = byLang.keys.sortedWith(
+                    compareBy<String>(
+                        { Languages.match(it, selectedLang) <= 0 },
+                        { Languages.match(it, Settings.subtitleLanguage(this)) <= 0 },
+                        { !Languages.same(it, "en") },
+                        { Languages.name(it) }
+                    )
+                )
+                subtitlesPanel.addView(caps(getString(R.string.all_languages, langs.size), TEXT_3), wrap().apply {
                     topMargin = dp(6); bottomMargin = dp(4)
                 })
 
-                pinnedSubs.forEachIndexed { idx, track ->
+                var first = true
+                offChoice?.let { off ->
                     val (row, holder) = createTrackRow(
-                        track = track,
-                        isSelected = track.id == currentSelectedSubId,
-                        isPreferred = !track.isOff && Languages.match(track.langCode, Settings.subtitleLanguage(this)) > 0,
-                        isRecent = !track.isOff && Settings.recentSubtitles(this).any { Languages.match(track.langCode, it) > 0 },
-                        onUpToTabs = if (idx == 0) { { tabPills[0].requestFocus() } } else null,
-                        onClick = { selectSubtitleTrack(track) }
+                        track = off,
+                        isSelected = off.id == currentSelectedSubId,
+                        isPreferred = false, isRecent = false,
+                        onUpToTabs = if (first) { { tabPills[0].requestFocus() } } else null,
+                        onClick = { selectSubtitleTrack(off) }
                     )
-                    subHolders.add(holder)
-                    subtitlesPanel.addView(row, LinearLayout.LayoutParams(-1, dp(36)))
+                    subHolders.add(holder); subtitlesPanel.addView(row, LinearLayout.LayoutParams(-1, dp(36)))
+                    first = false
                 }
-            }
+                langs.forEach { code ->
+                    val choice = TrackChoice(
+                        id = "lang:$code",
+                        name = if (code.isEmpty()) "Unknown" else Languages.name(code),
+                        tag = byLang.getValue(code).size.toString(),
+                        langCode = code.ifEmpty { null },
+                        isSelected = when {
+                            selectedChoice == null || selectedChoice.isOff -> false
+                            selectedLang != null -> Languages.same(code, selectedLang)
+                            else -> code.isEmpty()
+                        }
+                    )
+                    val (row, holder) = createTrackRow(
+                        track = choice,
+                        isSelected = choice.isSelected,
+                        isPreferred = Languages.match(choice.langCode, Settings.subtitleLanguage(this)) > 0,
+                        isRecent = Settings.recentSubtitles(this).any { Languages.match(choice.langCode, it) > 0 },
+                        onUpToTabs = if (first) { { tabPills[0].requestFocus() } } else null,
+                        onClick = { subLangFilter = code; pendingFocusFirst = true; populateSubtitles() }
+                    )
+                    subHolders.add(holder); subtitlesPanel.addView(row, LinearLayout.LayoutParams(-1, dp(36)))
+                    first = false
+                }
+            } else {
+                val filter = subLangFilter!!
+                val (backRow, backHolder) = createTrackRow(
+                    track = TrackChoice(
+                        id = "lang:__back",
+                        name = "‹  " + (if (filter.isEmpty()) "Unknown" else Languages.name(filter)),
+                        langCode = filter.ifEmpty { null }
+                    ),
+                    isSelected = false, isPreferred = false, isRecent = false,
+                    onUpToTabs = { tabPills[0].requestFocus() },
+                    onClick = { subLangFilter = null; pendingFocusFirst = true; populateSubtitles() }
+                )
+                subHolders.add(backHolder); subtitlesPanel.addView(backRow, LinearLayout.LayoutParams(-1, dp(36)))
 
-            if (moreSubs.isNotEmpty()) {
-                subtitlesPanel.addView(divider().apply {
-                    layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply { setMargins(0, dp(10), 0, dp(8)) }
-                })
-                subtitlesPanel.addView(caps(getString(R.string.all_languages, moreSubs.size), TEXT_3), wrap().apply {
-                    bottomMargin = dp(4)
-                })
-                moreSubs.forEachIndexed { idx, track ->
+                subChoices.filter { !it.isOff && (it.langCode ?: "") == filter }.forEach { track ->
                     val (row, holder) = createTrackRow(
                         track = track,
                         isSelected = track.id == currentSelectedSubId,
                         isPreferred = Languages.match(track.langCode, Settings.subtitleLanguage(this)) > 0,
                         isRecent = Settings.recentSubtitles(this).any { Languages.match(track.langCode, it) > 0 },
-                        onUpToTabs = if (pinnedSubs.isEmpty() && idx == 0) { { tabPills[0].requestFocus() } } else null,
+                        onUpToTabs = null,
                         onClick = { selectSubtitleTrack(track) }
                     )
-                    subHolders.add(holder)
-                    subtitlesPanel.addView(row, LinearLayout.LayoutParams(-1, dp(36)))
+                    subHolders.add(holder); subtitlesPanel.addView(row, LinearLayout.LayoutParams(-1, dp(36)))
                 }
             }
 
@@ -3143,10 +3600,13 @@ class PlayerActivity : Screen() {
                 bottomMargin = dp(4)
             })
 
-            if (focusedTrackId != null) {
-                subHolders.firstOrNull { it.track.id == focusedTrackId }?.row?.requestFocus()
-            } else if (wasTimingFocused) {
-                timingCardButtons.getChildAt(1)?.requestFocus()
+            when {
+                pendingFocusFirst -> {
+                    pendingFocusFirst = false
+                    (subHolders.firstOrNull { it.track.id.startsWith("sub:") } ?: subHolders.firstOrNull())?.row?.requestFocus()
+                }
+                focusedTrackId != null -> subHolders.firstOrNull { it.track.id == focusedTrackId }?.row?.requestFocus()
+                wasTimingFocused -> timingCardButtons.getChildAt(1)?.requestFocus()
             }
         }
 
@@ -3157,19 +3617,47 @@ class PlayerActivity : Screen() {
             }
         }
 
-        // Audio tab setup
+        // Audio tab setup: the built-in source's dub languages AND the loaded file's own embedded audio tracks,
+        // merged into one list (deduped by language). Showing only the dubs hid a file's embedded Italian; showing
+        // only the embedded tracks hid every separate dub source. An embedded track for a language a dub also offers
+        // is folded into that dub (selecting the dub switches to its clean single-audio source).
         val audio = audioGroups.filter { it.isTrackSupported(0) }
-        var chosenAudioIndex = audio.indexOfFirst { it.isSelected }
-
-        val audioChoices = audio.mapIndexed { i, group ->
+        val dubChoices = languageDubChoices()
+        val selectedEmbedded = audio.indexOfFirst { it.isSelected }
+        val embeddedActive = audioPicked && selectedEmbedded in audio.indices
+        // "Original"/blank is English for dedup and selection, so the original dub and an embedded English track
+        // don't both appear.
+        fun langKey(code: String?) = (if (code.isNullOrBlank()) "en" else code).lowercase()
+        val embeddedChoices = audio.mapIndexed { i, group ->
             val format = group.getTrackFormat(0)
-            TrackChoice(
-                id = "audio:$i",
-                name = trackName(format, true),
-                langCode = Languages.code(format.language),
-                isSelected = i == chosenAudioIndex
-            )
+            TrackChoice(id = "audio:$i", name = trackName(format, true), langCode = Languages.code(format.language))
         }
+        android.util.Log.i("AlderStreams", "embedded audio in current file (${audio.size}): " +
+            embeddedChoices.joinToString(" | ") { "${it.name}(${it.langCode ?: "?"})" })
+        // The language actually playing: an explicitly-picked embedded track, else the current source's dub, else the
+        // file's default audio track (so a plain multi-audio file with no dub sources still opens on the right track).
+        val activeLang = when {
+            embeddedActive -> embeddedChoices.getOrNull(selectedEmbedded)?.langCode?.let(::langKey)
+            dubChoices.any { it.isSelected } -> dubChoices.firstOrNull { it.isSelected }?.langCode?.let(::langKey)
+            selectedEmbedded in audio.indices -> embeddedChoices.getOrNull(selectedEmbedded)?.langCode?.let(::langKey)
+            else -> null
+        }
+        val seenLang = HashSet<String>()
+        val mergedAudio = ArrayList<TrackChoice>()
+        for (d in dubChoices) if (seenLang.add(langKey(d.langCode))) mergedAudio.add(d)
+        for (e in embeddedChoices) if (seenLang.add(langKey(e.langCode))) mergedAudio.add(e)
+        // Embedded audio found on the OTHER sources: a language the playing file lacks but another source carries.
+        // Selecting one switches to that source and selects the track once it loads (see selectAudioTrack).
+        synchronized(probedAudioLock) {
+            for (pa in probedAudio) {
+                val key = langKey(pa.lang)
+                if (!seenLang.add(key)) continue
+                val name = pa.label?.takeIf { it.isNotBlank() } ?: pa.lang?.let { Languages.name(it) } ?: pa.lang ?: "Audio"
+                mergedAudio.add(TrackChoice(id = "probe:${pa.sourceIndex}:$key", name = name, langCode = pa.lang))
+            }
+        }
+        val audioChoices: List<TrackChoice> = mergedAudio.map { it.copy(isSelected = langKey(it.langCode) == activeLang) }
+        var chosenAudioIndex = audioChoices.indexOfFirst { it.isSelected }.coerceAtLeast(0)
         val (pinnedAudio, moreAudio) = partitionPinnedTracks(audioChoices, Settings.audioLanguage(this), Settings.recentAudio(this))
         val initialChosenAudio = audioChoices.getOrNull(chosenAudioIndex)
         var currentSelectedAudioId = initialChosenAudio?.id.orEmpty()
@@ -3180,7 +3668,6 @@ class PlayerActivity : Screen() {
             audioHolders.forEach { holder ->
                 val track = holder.track
                 val isSel = track.id == selectedId
-                holder.isSelected = isSel
                 holder.check.visibility = if (isSel) View.VISIBLE else View.INVISIBLE
                 holder.name.setTextColor(if (isSel || holder.row.isFocused) TEXT else TEXT_2)
 
@@ -3205,18 +3692,65 @@ class PlayerActivity : Screen() {
         }
 
         fun selectAudioTrack(track: TrackChoice) {
-            val i = audioChoices.indexOfFirst { it.id == track.id }
-            if (i >= 0) {
-                audioPicked = true
-                audioChosenByViewer = true
-                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
-                    .setOverrideForType(TrackSelectionOverride(audio[i].mediaTrackGroup, (0 until audio[i].length).toList())).build()
+            if (track.id.startsWith("probe:")) {
+                // Embedded audio on another source: switch to that source, then select the track once it loads.
+                val parts = track.id.removePrefix("probe:").split(":")
+                val idx = parts.getOrNull(0)?.toIntOrNull() ?: return
+                val lang = parts.getOrNull(1)
                 track.langCode?.let {
                     wantAudio = it
                     Settings.pickedInPlayer(this@PlayerActivity, metaId, audio = it)
                     Settings.addRecentAudio(this@PlayerActivity, it)
                 }
-                chosenAudioIndex = i
+                pendingProbeAudio = lang
+                if (idx in sources.indices && idx != at) {
+                    val resumeAt = position()
+                    at = idx
+                    resetSourceState()
+                    closeOptions()
+                    load(resumeAt)
+                } else {
+                    // Already on this source: select its embedded track right away.
+                    val g = audio.firstOrNull { Languages.match(it.getTrackFormat(0).language, lang) > 0 }
+                    if (g != null) {
+                        pendingProbeAudio = null
+                        audioPicked = true
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, (0 until g.length).toList())).build()
+                        chosenAudioIndex = audioChoices.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                        currentSelectedAudioId = track.id
+                        updateAudioSelection(track.id)
+                    }
+                }
+                return
+            }
+            if (track.id.startsWith("dub:")) {
+                val idx = track.id.removePrefix("dub:").toIntOrNull() ?: return
+                if (idx in sources.indices && idx != at) {
+                    track.langCode?.let {
+                        wantAudio = it
+                        Settings.pickedInPlayer(this@PlayerActivity, metaId, audio = it)
+                        Settings.addRecentAudio(this@PlayerActivity, it)
+                    }
+                    val resumeAt = position()
+                    at = idx
+                    resetSourceState()
+                    closeOptions()
+                    load(resumeAt)
+                }
+                return
+            }
+            val audioIdx = track.id.removePrefix("audio:").toIntOrNull() ?: return
+            if (audioIdx in audio.indices) {
+                audioPicked = true
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(audio[audioIdx].mediaTrackGroup, (0 until audio[audioIdx].length).toList())).build()
+                track.langCode?.let {
+                    wantAudio = it
+                    Settings.pickedInPlayer(this@PlayerActivity, metaId, audio = it)
+                    Settings.addRecentAudio(this@PlayerActivity, it)
+                }
+                chosenAudioIndex = audioChoices.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
                 currentSelectedAudioId = track.id
                 updateAudioSelection(track.id)
             }
@@ -3271,7 +3805,9 @@ class PlayerActivity : Screen() {
             val clearRow = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 isFocusable = true
-                setPadding(dp(10), 0, dp(10), 0)
+                // Wrap its two lines with a little air instead of a fixed 42 dp that the label + hint exactly filled,
+                // clipping the hint's bottom on a denser screen or larger font.
+                setPadding(dp(10), dp(6), dp(10), dp(6))
                 val label = text(R.string.clear_dialogue, BODY, color = TEXT_2).apply { maxLines = 1 }
                 val sub = text(R.string.clear_dialogue_hint, SMALL, color = TEXT_3).apply { maxLines = 1 }
                 val left = LinearLayout(context).apply {
@@ -3291,7 +3827,7 @@ class PlayerActivity : Screen() {
                     clearStatus.background = rounded(if (clearOn) 0x3DF3D9B1.toInt() else 0x1AFFFFFF.toInt(), 4)
                 }
             }
-            audioPanel.addView(clearRow, LinearLayout.LayoutParams(-1, dp(42)))
+            audioPanel.addView(clearRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2); bottomMargin = dp(4) })
         }
 
         // Sync & Style tab setup
@@ -3404,7 +3940,7 @@ class PlayerActivity : Screen() {
             orientation = LinearLayout.VERTICAL
             val head = text(R.string.player_change_stream_arrow, BODY, bold = true).apply { setPadding(dp(10), dp(5), dp(10), dp(3)) }
             addView(head, wrap())
-            val label = sources[at].stream.label.split(DOT.trim()).map { it.trim() }.filter { it.isNotEmpty() }
+            val label = sources[at].label.split(DOT.trim()).map { it.trim() }.filter { it.isNotEmpty() }
             addView(text((label.drop(1) + label.take(1)).joinToString(DOT), SMALL, color = TEXT_3).apply {
                 setPadding(dp(10), 0, dp(10), 0)
             }, wrap())
@@ -3414,8 +3950,9 @@ class PlayerActivity : Screen() {
         }
         syncPanel.addView(changeStreamRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
 
-        audioPanel.visibility = View.GONE
-        syncPanel.visibility = View.GONE
+        subtitlesPanel.visibility = if (currentTab == 0) View.VISIBLE else View.GONE
+        audioPanel.visibility = if (currentTab == 1) View.VISIBLE else View.GONE
+        syncPanel.visibility = if (currentTab == 2) View.VISIBLE else View.GONE
         panelsContainer.addView(subtitlesPanel, FrameLayout.LayoutParams(-1, -2))
         panelsContainer.addView(audioPanel, FrameLayout.LayoutParams(-1, -2))
         panelsContainer.addView(syncPanel, FrameLayout.LayoutParams(-1, -2))
@@ -3434,7 +3971,7 @@ class PlayerActivity : Screen() {
         })
         options.visibility = View.VISIBLE
         updateProgress()
-        tabPills[0].requestFocus()
+        tabPills[currentTab].requestFocus()
     }
 
     private fun findFirstFocusable(view: View): View? {
@@ -3553,30 +4090,15 @@ class PlayerActivity : Screen() {
     private fun sleep() = sleepLabel(stopAfter, sleepAt, System.currentTimeMillis(), getString(R.string.sleep_after_episode),
         getString(R.string.sleep_in_minutes), getString(R.string.state_off))
 
-    override fun onPause() {
-        paused = true
-        if (::status.isInitialized) {
-            main.removeCallbacks(tickTask)
-            main.removeCallbacks(progressTask)
-            main.removeCallbacks(skipTask)
-            main.removeCallbacks(loadingTask)
-            main.removeCallbacks(startTimeout)
-            main.removeCallbacks(seekTask)
-            checkpoint.captureResumeOnPause(player.playWhenReady, isFinishing)
-            player.pause()
-            val durationMs = player.duration.takeIf { it > 0 } ?: item?.optJSONObject("state")?.optLong("duration") ?: 0L
-            val canCommit = !isTrailer && watched && !player.isCurrentMediaItemLive && !isLiveType(type) &&
-                !(episodic && !plausibleEpisode(durationMs))
-            checkpoint.commitOnPause(canCommit, ::commitPauseCheckpoint)
-        } else {
-            checkpoint.captureResumeOnPause(playWhenReady = false, finishing = isFinishing)
-        }
-        super.onPause()
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && Handheld.isHandheld(this)) Handheld.immersive(this)
     }
 
     override fun onStop() {
         super.onStop()
         stopped = true
+        endFastHold()
         if (!::status.isInitialized) return
         main.removeCallbacks(tickTask)
         main.removeCallbacks(progressTask)
@@ -3584,8 +4106,20 @@ class PlayerActivity : Screen() {
         main.removeCallbacks(loadingTask)
         // A paused source in the background shows no picture: timing it out would skip a good source.
         main.removeCallbacks(startTimeout)
-        main.removeCallbacks(seekTask)
-        player.pause()
+        // Keep a film playing after the viewer leaves (Home, Recents, lock screen): PlaybackService wraps the same
+        // player with a media notification and lock-screen controls, so the sound goes on instead of stopping. Not for
+        // a trailer or a live stream, and not when the viewer only opened another Alder screen (ownNav), which pauses.
+        val keepPlaying = !ownNav && !isFinishing && !isTrailer && started && player.playWhenReady &&
+            !player.isCurrentMediaItemLive && !isLiveType(type) && player.playbackState != Player.STATE_IDLE
+        if (keepPlaying) PlaybackService.start(this, player, titleForNotification())
+        else player.pause()
+        if (isTrailer || !watched || player.isCurrentMediaItemLive || isLiveType(type) || episodic && !plausibleEpisode(player.duration)) return
+        record()
+        flushWatch(false) // report the last watched slice (carries the completion flag when the play reached its end)
+        // The player's own episode list first: Home's Resume passes no next episode when the title's details weren't in
+        // yet, and a finished episode with no next one drops the title out of Continue Watching.
+        item?.let { Library.stopped(it, nextVideo(onlyAired = false)?.id ?: intent.getStringExtra("nextVideoId")) }
+        push()
     }
 
     private fun closeInFlightOpened(markDestroyed: Boolean = false) {
@@ -3601,16 +4135,25 @@ class PlayerActivity : Screen() {
         resolvingStreams = null
         closeInFlightOpened(markDestroyed = true)
         main.removeCallbacks(startTimeout)
+        main.removeCallbacks(openTimeout)
         opened?.close()
         opened = null
+        borrowedOpened?.close()
+        borrowedOpened = null
         main.removeCallbacks(loadingTask)
+        runCatching { unregisterReceiver(pipReceiver) }
+        // Detach the background service from this player before releasing it, so nothing touches a released player.
+        PlaybackService.stop(this)
         if (::status.isInitialized) player.release()
         super.onDestroy()
     }
 
     private companion object {
         const val SOURCES_REQUEST = 42
+        const val ACTION_PIP_TOGGLE = "dev.alder.PIP_TOGGLE"
         const val TICK = 10_000L
+        const val STABLE_MS = 30_000L // stable this long after a downscale -> try a higher quality again (auto quality)
+        const val WATCH_SLICE_MS = 30_000L // watched time is reported to stats every ~30s of playback
         const val RESUME_SLACK = 10_000L // how far apart the saved and fresh resume points may be before it jumps
         const val SKIP = 10_000L // ms a Left/Right press on the bar moves
         const val SEEK_SETTLE = 600L // ms after the last skip before seeking
@@ -3618,9 +4161,18 @@ class PlayerActivity : Screen() {
         const val HIDE = 5_000L // ms the controls stay up while playing
         const val START_WAIT = 12_000L // ms for a source to show a picture before the next is tried (4K DV from debrid took 6 s)
         const val ADDON_SUB = "addon-subtitle" // the id an addon subtitle file is attached under
-        const val SUB_WAIT = 2_000L // ms the start waits for the addon's subtitles
+        const val SUB_WAIT = 4_000L // ms the start waits for the addon's subtitles
+        const val SUB_RETRIES = 3 // extra tries to fetch addon subtitles after an empty/failed answer
+        const val SUB_RETRY_WAIT = 2_000L // ms between addon-subtitle retries
+        const val PROBE_RETRIES = 2 // tries to read each source's embedded audio before giving up on it
         const val RETRIES = 2
         const val RETRY_WAIT = 1_500L
+        const val MID_RETRIES = 3 // mid-stream network retries per budget window before the source is skipped
+        const val RESUME_REFRESH_MS = 30_000L // forward progress that gives the mid-stream retry budget back
+        const val START_PROGRESS_MS = 800L // buffered this soon after start = data is flowing, so allow more time
+        const val START_MAX_RETRIES = 2 // extra start waits granted while a slow source keeps buffering
+        const val OPEN_WAIT = 20_000L // ms a torrent/debrid source may take to open before the next is tried
+        const val SUB_PREP_WAIT = 6_000L // ms an add-on subtitle may take to fetch/unpack before playing without it
     }
 }
 
@@ -3644,6 +4196,23 @@ private class SeekBar(context: Context) : View(context) {
     private var pulseAnimator: android.animation.ValueAnimator? = null
 
     init { setLayerType(LAYER_TYPE_SOFTWARE, null) }
+
+    /** Touch: dragging along the bar reports where (0..1) and whether the finger lifted. Null on a TV. */
+    var onDrag: ((Float, Boolean) -> Unit)? = null
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val report = onDrag
+        if (report == null || isIndeterminate || duration <= 0) return super.onTouchEvent(event)
+        val knob = 9 * d
+        val fraction = ((event.x - knob) / (width - 2 * knob).coerceAtLeast(1f)).coerceIn(0f, 1f)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { parent?.requestDisallowInterceptTouchEvent(true); report(fraction, false) }
+            MotionEvent.ACTION_MOVE -> report(fraction, false)
+            MotionEvent.ACTION_UP -> report(fraction, true)
+            MotionEvent.ACTION_CANCEL -> report(fraction, true)
+        }
+        return true
+    }
 
     private fun startPulse() {
         if (pulseAnimator?.isRunning == true) return
@@ -3745,7 +4314,6 @@ private class SeekBar(context: Context) : View(context) {
 }
 
 /** Media3's resize mode for Settings' picture fit: Zoom fills the screen and crops, Stretch fills it and changes the shape. */
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun resizeModeFor(fit: String) = when (fit) {
     "zoom" -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
     "stretch" -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
@@ -3757,7 +4325,6 @@ internal fun resizeModeFor(fit: String) = when (fit) {
  * 10 to 17 s of a 4K remux). With the large heap (512 MB on most TV boxes) the buffer can use up to 200 MB, and
  * 250 MB stays free for decoders, pictures and screens. As NuvioTV does it.
  */
-@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun bufferBytesFor(maxHeap: Long): Int? {
     val mb = 1024L * 1024
     return (maxHeap - 250 * mb).coerceAtMost(200 * mb).takeIf { it > DefaultLoadControl.DEFAULT_VIDEO_BUFFER_SIZE }?.toInt()

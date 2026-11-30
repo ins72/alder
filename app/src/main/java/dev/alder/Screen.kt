@@ -1,6 +1,7 @@
 package dev.alder
 
 import android.app.Activity
+import android.content.Intent
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -23,6 +24,7 @@ import android.graphics.drawable.LayerDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -101,17 +103,21 @@ internal fun brightLeft(pixels: IntArray, width: Int): Boolean {
     return luminance / (left * (pixels.size / width) * 255) > 0.5
 }
 
+/**
+ * Back/forward swipe history shared by every screen. A screen finished by Back is remembered here so a forward swipe
+ * (right margin, leftwards) can reopen it; a fresh screen — one not reopened that way — starts a new branch and drops
+ * whatever was ahead. Held in memory only, so it resets when the process is killed.
+ */
+internal object Nav {
+    const val EXTRA_FORWARD = "dev.alder.forward"
+    val forward = java.util.ArrayDeque<Intent>()
+}
+
 /** What every screen shares: the signed-in account, background work, and the few view helpers the plain UI uses. */
 abstract class Screen : Activity() {
     protected val main = Handler(Looper.getMainLooper())
     /** The Stremio account of the profile in use. */
     protected val authKey: String? get() = Profiles.active(this)?.authKey
-
-    // Compat nav hooks: upstream refactored navigation, but our activities still override these. Kept as no-ops so
-    // subclasses compile; the bottom nav is driven by upstream's own mechanism where present.
-    protected open val showsBackArrow: Boolean get() = true
-    protected open val navTab: String? get() = null
-    protected fun selectNavTab(id: String?) {}
 
     /** The Settings › Text and poster size this screen was built with; a different one rebuilds it (see onResume). */
     private var builtScale = 1f
@@ -131,12 +137,185 @@ abstract class Screen : Activity() {
             if (lang.isNotEmpty()) { config.setLocale(locale); changed = true }
         }
         builtScale = Settings.uiScale(newBase)
-        if (builtScale != 1f) { config.densityDpi = (config.densityDpi * builtScale).toInt(); changed = true }
+        val zoom = if (Handheld.isHandheld(newBase) && android.content.res.Resources.getSystem().configuration.smallestScreenWidthDp < 600) handheldZoom else 1f
+        Handheld.zoom = zoom
+        Handheld.layoutFor(newBase)
+        // A phone or tablet fits the TV's 960 x 540 dp layouts to its own screen first (see Handheld).
+        val baseDpi = if (Handheld.isHandheld(newBase)) Handheld.fittedDpi(newBase) else config.densityDpi
+        if (baseDpi != config.densityDpi || builtScale != 1f || zoom != 1f) { config.densityDpi = (baseDpi * builtScale * zoom).toInt(); changed = true }
+        // A phone keeps at least this text scale, so Alder reads the way it was tuned (the system font can stay at its
+        // default; a larger system font is still honoured). TVs are untouched, where the type is sized for the screen.
+        if (Handheld.isHandheld(newBase)) {
+            val bakedFontScale = 1.3f
+            if (config.fontScale < bakedFontScale) { config.fontScale = bakedFontScale; changed = true }
+        }
         super.attachBaseContext(if (changed) newBase.createConfigurationContext(config) else newBase)
     }
 
+    /** How much bigger than the fitted size a phone draws this screen (the player: its controls were too small). */
+    protected open val handheldZoom: Float get() = 1f
+
+    /** Whether a phone shows a back arrow over this screen. Home is the root, where Back leaves Alder. */
+    protected open val showsBackArrow: Boolean get() = true
+
+    /** The phone's back arrow when this screen has one; the player shows and hides it with its controls. */
+    protected var backArrowView: View? = null
+
+    /**
+     * Whether a horizontal swipe in the left/right screen margin navigates Back or Forward on this screen. Off for the
+     * player, where a sideways drag seeks or changes the volume, and for anything that owns its own horizontal drags.
+     */
+    protected open val swipeNav: Boolean get() = true
+
+    // The margin the current gesture began in: 0 none, 1 left (Back), 2 right (Forward).
+    private var swipeEdge = 0
+    private var swipeX = 0f
+    private var swipeY = 0f
+    private var swipeActive = false
+    private val handheldDevice by lazy { Handheld.isHandheld(this) }
+
+    /** True when the arrow starts out of sight (the player). */
+    protected open val arrowStartsHidden: Boolean get() = false
+
+    /** What the arrow does. Back, unless a screen knows better. */
+    protected open fun arrowBack() = pressBack()
+
+    /** Whether a phone keeps this screen clear of the status bar, navigation bar and camera cutout. */
+    protected open val padsSystemBars: Boolean get() = true
+
+    /** The tab this screen lights in the bottom bar (home, search, library, settings), or null for no bar. Upright phones only. */
+    protected open val navTab: String? get() = null
+
+    private var navBar: BottomNav? = null
+
+    /** Moves the bottom bar's light, when the screen's page changes without a new screen (Home's tabs). */
+    protected fun selectNavTab(id: String?) { navBar?.select(id) }
+
+    /** Opens this screen's profile menu (the avatar moved out of the top bar into the bottom bar). */
+    protected open fun openProfile() {
+        startActivity(Intent(this, ProfilesActivity::class.java).putExtra("pick", true))
+    }
+
+    private fun navigateTo(id: String) {
+        val here = navTab ?: ""
+        when (id) {
+            "home", "library" -> startActivity(Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra("page", if (id == "library") "My Alder" else "Home"))
+            "search" -> if (here != "search") { startActivity(Intent(this, SearchActivity::class.java)); if (this !is MainActivity) finish() }
+            "settings" -> if (here != "settings") { startActivity(Intent(this, SettingsActivity::class.java)); if (this !is MainActivity) finish() }
+            "profile" -> openProfile()
+        }
+    }
+
+    /** On a phone every screen sits in [Handheld.wrap]: clear of the system bars, with a back arrow. TVs are untouched. */
+    override fun setContentView(view: View) {
+        if (Handheld.isTv(this)) super.setContentView(view)
+        else {
+            val bar = if (navTab != null && Handheld.isPhone(this)) BottomNav(this, ::navigateTo).also { it.select(navTab); navBar = it } else null
+            super.setContentView(Handheld.wrap(this, view, showsBackArrow, padsSystemBars, arrowStartsHidden, bar, { backArrowView = it }) { arrowBack() })
+        }
+    }
+
+    /**
+     * Back, as the key press every screen below already handles (the player and its panels, the guide, the picker's
+     * PIN steps). Android 16 stops sending that key to apps that target it and calls a back callback instead, and a
+     * phone's back arrow has no key to send, so both come here.
+     */
+    internal fun pressBack() {
+        val now = android.os.SystemClock.uptimeMillis()
+        dispatchKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_BACK, 0))
+        dispatchKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_BACK, 0))
+    }
+
+    /**
+     * A horizontal swipe that begins in the left or right screen margin navigates Back or Forward, like a browser. The
+     * margins are thin and the top and bottom strips are left out (the back arrow, the tab bar, the system bars), so a
+     * drag on a poster row or the scrollable description — which starts well inside the screen and mostly runs
+     * vertically — is left to the content. It needs a clear sideways pull, so a wander while scrolling never navigates.
+     */
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (!swipeNav || !handheldDevice) return super.dispatchTouchEvent(ev)
+        val density = resources.displayMetrics.density
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        val h = resources.displayMetrics.heightPixels.toFloat()
+        val edge = 24f * density
+        val topGuard = 80f * density
+        val bottomGuard = 24f * density
+        val slop = 16f * density
+        val commit = 72f * density
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swipeX = ev.x
+                swipeY = ev.y
+                swipeActive = false
+                swipeEdge = when {
+                    ev.y < topGuard || ev.y > h - bottomGuard -> 0
+                    ev.x <= edge -> 1
+                    ev.x >= w - edge -> 2
+                    else -> 0
+                }
+                // Let the arrow, the tab bar and the content see the down; watch for a sideways pull from the margin.
+                return super.dispatchTouchEvent(ev)
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (swipeEdge != 0) {
+                    val dx = ev.x - swipeX
+                    val dy = ev.y - swipeY
+                    if (!swipeActive && kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) swipeActive = true
+                    if (swipeActive) return true // take the gesture over so the content doesn't scroll under it
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+            MotionEvent.ACTION_UP -> {
+                if (swipeActive && swipeEdge != 0) {
+                    val dx = ev.x - swipeX
+                    val forward = swipeEdge == 2
+                    swipeActive = false
+                    swipeEdge = 0
+                    if (kotlin.math.abs(dx) >= commit && (if (forward) dx < 0 else dx > 0)) {
+                        if (forward) navigateForward() else arrowBack()
+                    }
+                    return true
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                swipeActive = false
+                swipeEdge = 0
+            }
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    /** Reopens the screen last left by Back, if any. */
+    private fun navigateForward() {
+        val entry = Nav.forward.pollLast() ?: return
+        startActivity(Intent(entry).putExtra(Nav.EXTRA_FORWARD, true))
+    }
+
+    /**
+     * Whether this screen stays upright on a phone, as Netflix, Prime Video and Disney+ keep their browsing screens: the
+     * TV layouts squeezed into a landscape phone make text and buttons tiny, while the upright form has its own
+     * layouts and the bottom bar. Tablets and unfolded foldables (600 dp or wider) still turn. The player turns
+     * sideways by itself, and the see-through source list must not ask for an orientation (Android 8.0 refuses it).
+     */
+    protected open val staysUprightOnPhone: Boolean get() = true
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        // Forward history: a screen reopened by a forward swipe keeps what's still ahead; any other fresh screen
+        // (including the first, and a tab switch) is a new branch, so the forward list starts over.
+        if (intent?.getBooleanExtra(Nav.EXTRA_FORWARD, false) == true) intent?.removeExtra(Nav.EXTRA_FORWARD)
+        else Nav.forward.clear()
+        if (staysUprightOnPhone && Handheld.isHandheld(this) &&
+            android.content.res.Resources.getSystem().configuration.smallestScreenWidthDp < 600) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                android.window.OnBackInvokedCallback { pressBack() })
+        }
         if (Http.saved != null) return
         // Pictures load many at a time from a few hosts: keep enough connections open to reuse (Android keeps 5).
         System.setProperty("http.maxConnections", "16")
@@ -147,6 +326,9 @@ abstract class Screen : Activity() {
     }
 
     override fun onDestroy() {
+        // Remember this screen for a forward swipe: it is being dismissed by Back (finishing), not by the app closing.
+        // The player opts out (swipeNav false) — a forward swipe must not restart the film.
+        if (isFinishing && swipeNav && handheldDevice) Nav.forward.addLast(Intent(intent))
         phoneEntry?.close()
         phoneEntry = null
         frostHosts.clear()
@@ -155,7 +337,7 @@ abstract class Screen : Activity() {
     }
 
     /**
-     * Downloads [release] and hands it to Android's installer. Alder closes to be replaced and doesn't open again by
+     * Downloads [release] and hands it to Android's installer. Moviefy closes to be replaced and doesn't open again by
      * itself, so the viewer is told first. Without permission to install apps, Android's page for it opens, and the
      * install goes on when the viewer comes back with it allowed; a TV without that page gets the steps instead.
      */
@@ -177,11 +359,16 @@ abstract class Screen : Activity() {
         }
     }
 
-    // An update waiting on the TV's permission to install apps: it goes on when the viewer comes back with it allowed.
+    // An update waiting on the device's permission to install apps: it goes on when the viewer comes back with it allowed.
     private var pendingInstall: Updates.Release? = null
 
     override fun onResume() {
         super.onResume()
+        // The side margin, grid columns, control heights and text boost are shared by every screen. The player is always
+        // landscape, so opening it left its numbers behind: Home, held upright, then built My List with a TV's six
+        // columns. Each screen puts its own back when it comes to the front.
+        Handheld.zoom = if (Handheld.isHandheld(this) && android.content.res.Resources.getSystem().configuration.smallestScreenWidthDp < 600) handheldZoom else 1f
+        Handheld.layoutFor(this)
         if (Settings.uiScale(this) != builtScale) return recreate() // the size changed while this screen was behind
         val release = pendingInstall ?: return
         pendingInstall = null
@@ -203,11 +390,11 @@ abstract class Screen : Activity() {
     internal fun text(value: String, sp: Float, bold: Boolean = false, color: Int = TEXT, serif: Boolean = false) =
         TextView(this).apply {
             text = value
-            textSize = sp
+            textSize = sp * Handheld.textBoost
             setTextColor(color)
             typeface = if (serif) fonts.serif else if (bold) fonts.semiBold else fonts.medium
             LEADING[sp]?.let { lead ->
-                val want = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, lead, resources.displayMetrics)
+                val want = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, lead * Handheld.textBoost, resources.displayMetrics)
                 setLineSpacing(want - paint.getFontMetricsInt(null), 1f)
             }
         }
@@ -355,7 +542,7 @@ abstract class Screen : Activity() {
      * Compact 38 dp glass circle button for secondary title actions (+, ✓, ↺, ⓘ, trailer).
      * Focus brightens the glass face and icon without outlines or rings; [onFocus] lets the caller show a label below.
      */
-    fun iconButton(
+    internal fun iconButton(
         symbol: String,
         description: String,
         iconRes: Int = 0,
@@ -443,6 +630,7 @@ abstract class Screen : Activity() {
         includeFontPadding = false
         contentDescription = description
         isFocusable = true
+        pressable()
         background = glass(ICON_BUTTON_H / 2)
         setOnFocusChangeListener { v, has ->
             v.background = glass(ICON_BUTTON_H / 2, has)
@@ -457,6 +645,7 @@ abstract class Screen : Activity() {
     /** The warm-white primary action; focus lifts and grows it with a centered tungsten glow. */
     protected fun pill(label: String, icon: Int = 0): TextView = text(label, SMALL, bold = true).apply {
         isFocusable = true
+        pressable()
         gravity = Gravity.CENTER_VERTICAL
         minHeight = dp(BUTTON_H)
         setPadding(dp(if (icon != 0) 14 else 16), 0, dp(16), 0)
@@ -535,6 +724,7 @@ abstract class Screen : Activity() {
     protected fun chip(label: String, selected: Boolean = false) = text(label, SMALL).apply {
         select(label, selected)
         isFocusable = true
+        pressable()
         gravity = Gravity.CENTER
         minHeight = dp(CHIP_H)
         setPadding(dp(16), 0, dp(16), 0)
@@ -599,8 +789,9 @@ abstract class Screen : Activity() {
     protected fun brand(size: Float = WORDMARK) = LinearLayout(this).apply {
         gravity = Gravity.CENTER_VERTICAL
         val mark = (size * 1.3f).toInt() // the mark's art fills about two thirds of its square
+        val name = Branding.name(context)
         addView(ImageView(context).apply { setImageResource(R.drawable.ic_alder_mark) }, LinearLayout.LayoutParams(dp(mark), dp(mark)))
-        addView(text("Alder", size, serif = true).onArt(), wrap().apply { marginStart = dp(4) })
+        addView(text(name, size, serif = true).onArt(), wrap().apply { marginStart = dp(4) })
     }
 
     /** The source's tag beside a rating ("IMDb", "Letterboxd"), as tall as the letters. */
@@ -632,7 +823,7 @@ abstract class Screen : Activity() {
             textSize = BODY
             setSingleLine()
             setText(initial)
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI // no full-screen keyboard when held sideways
             background = glass(8)
             setPadding(dp(12), dp(8), dp(12), dp(8))
         }
@@ -650,7 +841,10 @@ abstract class Screen : Activity() {
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(16) })
         })
         dialog.show()
-        dialog.window?.apply { setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); setLayout(dp(400), -2); setDimAmount(0.6f) }
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); setLayout(minOf(dp(400), resources.displayMetrics.widthPixels - dp(2 * 16)), -2); setDimAmount(0.6f)
+            if (Handheld.isHandheld(this@Screen)) setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
+        }
         field.setOnEditorActionListener { _, _, _ -> finish(); true }
         field.requestFocus()
     }
@@ -662,6 +856,8 @@ abstract class Screen : Activity() {
      * the home network (PhoneEntry). "Type it instead" falls back to [askText], as does a TV with no network address.
      */
     protected fun askOnPhone(title: Int, initial: String = "", done: (String) -> Unit) {
+        // On a phone this device is the phone: type the key here (paste works), no QR round trip.
+        if (Handheld.isHandheld(this)) return askText(title, R.string.action_ok, initial = initial, done = done)
         val dialog = android.app.Dialog(this).apply { requestWindowFeature(android.view.Window.FEATURE_NO_TITLE) }
         val entry = runCatching {
             PhoneEntry({ saved ->
@@ -700,7 +896,7 @@ abstract class Screen : Activity() {
             background = glassOver(this, 14)
         })
         dialog.show()
-        dialog.window?.apply { setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); setLayout(dp(420), -2); setDimAmount(0.6f) }
+        dialog.window?.apply { setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)); setLayout(minOf(dp(420), resources.displayMetrics.widthPixels - dp(2 * 16)), -2); setDimAmount(0.6f) }
         typeInstead.requestFocus()
     }
 
@@ -760,7 +956,10 @@ abstract class Screen : Activity() {
         return veil to label
     }
 
-    /** Press feedback for handheld touch screens (scale + dim on touch-down). No-op on TV. */
+    /**
+     * Touch feedback for a phone: the view shrinks a little (and dims, unless [dim] is false) while a finger is on it,
+     * then returns to the size and alpha it had. The listener answers false, so taps and long presses still work.
+     */
     internal fun View.pressable(dim: Boolean = true) {
         if (!Handheld.isHandheld(context)) return
         var restAlpha = 1f
@@ -781,6 +980,7 @@ abstract class Screen : Activity() {
 
     /** One list-row focus treatment across settings, episodes, sources and menus. */
     protected fun View.rowFocus(radiusDp: Int = 8, rest: () -> android.graphics.drawable.Drawable? = { null }, also: (Boolean) -> Unit = {}) {
+        pressable()
         isFocusable = true
         background = rest()
         setOnFocusChangeListener { v, has ->
@@ -922,6 +1122,118 @@ abstract class Screen : Activity() {
     protected fun isInside(v: View, parent: View): Boolean = generateSequence(v) { it.parent as? View }.any { it === parent }
 
     /**
+     * A round 44 dp close button for a sheet or panel on a phone (touch only: a remote already has Back, so it takes
+     * no focus). [onClose] is what Back would do there.
+     */
+    protected fun closeButton(onClose: () -> Unit): ImageView = ImageView(this).apply {
+        setImageResource(R.drawable.ic_close)
+        setColorFilter(TEXT_2)
+        scaleType = ImageView.ScaleType.CENTER_INSIDE
+        setPadding(dp(12), dp(12), dp(12), dp(12))
+        isFocusable = false
+        contentDescription = getString(R.string.action_cancel)
+        setOnClickListener { onClose() }
+    }
+
+    /** [card] with a [closeButton] over its top corner on a phone; a TV gets [card] unchanged. */
+    protected fun withClose(card: View, onClose: () -> Unit): View {
+        if (!Handheld.isHandheld(this)) return card
+        card.setPaddingRelative(card.paddingStart, card.paddingTop, card.paddingEnd + dp(30), card.paddingBottom)
+        return FrameLayout(this).apply {
+            addView(card, FrameLayout.LayoutParams(-1, -2))
+            addView(closeButton(onClose), FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END))
+        }
+    }
+
+    /** A small text link that opens [url] in a browser or mail app (a paywall's terms, privacy or support). */
+    protected fun linkText(label: String, url: String): TextView = text(label, SMALL, color = TUNGSTEN).onArt().apply {
+        isFocusable = true
+        setOnClickListener { runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) } }
+    }
+
+    /**
+     * The paywall: an account without an active subscription sees the plans and a "Pay on web" link instead of the
+     * film. Closing it leaves the player (there is nothing to play); paying opens the address in a browser, where the
+     * payment is linked to this same account.
+     */
+    protected fun upgradeDialog(status: Stremio.BillingStatus) {
+        // Count this toward the upgrade funnel (how many saw the paywall, and what share later converted).
+        authKey?.let { key -> background({ Stremio.reportActivity(key, 0, "", "", "", false, false, null, null, event = "upgrade_shown") }) {} }
+        val dialog = android.app.Dialog(this).apply { requestWindowFeature(android.view.Window.FEATURE_NO_TITLE) }
+        val head = LinearLayout(this).apply { gravity = Gravity.TOP }
+        head.addView(column(Gravity.START,
+            text(R.string.upgrade_title, BODY, bold = true),
+            text(R.string.upgrade_message, SMALL, color = TEXT_2).marginTop(6)), LinearLayout.LayoutParams(0, -2, 1f))
+        if (Handheld.isHandheld(this)) head.addView(closeButton { dialog.dismiss(); finish() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+
+        val actions = LinearLayout(this).apply { gravity = Gravity.END }
+        if (status.webUrl != null)
+            actions.addView(pill(R.string.upgrade_pay_web).apply {
+                setOnClickListener {
+                    val key = authKey ?: return@setOnClickListener
+                    isEnabled = false
+                    // Ask the server for a checkout session (linked to this account) and open it; the auth key never
+                    // enters the browser URL. With payments not set up yet, say so instead of opening a dead page.
+                    background({ runCatching { Stremio.billingCheckout(key, status.plans.firstOrNull()?.id) }.getOrNull() }) { r ->
+                        if (isFinishing || isDestroyed) return@background
+                        isEnabled = true
+                        val url = r.getOrNull()
+                        if (url != null) runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))) }
+                        else choose(getString(R.string.upgrade_unavailable), listOf(getString(R.string.action_ok))) {}
+                    }
+                }
+            })
+        else
+            actions.addView(pill(R.string.action_ok).apply { setOnClickListener { dialog.dismiss(); finish() } })
+
+        val content = column(Gravity.START).apply {
+            setPadding(dp(24), dp(22), dp(24), dp(20))
+            background = glassOver(this, 16, shade = FROST_DENSE)
+            addView(head, LinearLayout.LayoutParams(-1, -2))
+            // Operator's tagline, right under the paywall heading (only when they set one).
+            Branding.tagline(this@Screen).takeIf { it.isNotBlank() }?.let {
+                addView(text(it, SMALL, color = TEXT_2).marginTop(6), LinearLayout.LayoutParams(-1, -2))
+            }
+            status.plans.forEach { plan ->
+                val row = LinearLayout(this@Screen).apply { gravity = Gravity.CENTER_VERTICAL }
+                row.addView(text(plan.name, BODY, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+                if (plan.priceLabel.isNotBlank()) row.addView(text(plan.priceLabel, SMALL, color = TEXT_2), wrap())
+                addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+            }
+            addView(actions, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(18) })
+            // Operator's terms and privacy links (only the ones they set on the server).
+            val linkViews = mutableListOf<View>()
+            Branding.termsUrl(this@Screen)?.let { linkViews += linkText(getString(R.string.upgrade_terms), it) }
+            Branding.privacyUrl(this@Screen)?.let { linkViews += linkText(getString(R.string.upgrade_privacy), it) }
+            if (linkViews.isNotEmpty()) {
+                val links = LinearLayout(this@Screen).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    linkViews.forEachIndexed { i, v ->
+                        if (i > 0) addView(text("  ·  ", SMALL, color = TEXT_3))
+                        addView(v)
+                    }
+                }
+                addView(links, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
+            }
+            // Operator's support email for blocked viewers: tap to write to it.
+            Branding.supportEmail(this@Screen).takeIf { it.isNotBlank() }?.let { email ->
+                addView(linkText(email, "mailto:$email"), LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            }
+        }
+        dialog.setContentView(content)
+        dialog.setCancelable(true)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.setOnCancelListener { finish() } // Back on a remote closes the player too
+        dialog.window?.apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+            setLayout(minOf(dp(420), resources.displayMetrics.widthPixels - dp(2 * 16)), -2)
+            setDimAmount(0.7f)
+        }
+        dialog.show()
+        (actions.getChildAt(0) as? View)?.requestFocus()
+    }
+
+    /**
      * A short list to pick from (a menu, a genre, a yes or no), on glass with tungsten focus, in
      * place of Android's grey dialog. [checked] gets a tick (the choice in use); the remote starts on [focus].
      */
@@ -929,10 +1241,30 @@ abstract class Screen : Activity() {
                          focus: Int = maxOf(checked, 0), widthDp: Int = if (items.size > 8) 300 else 340,
                          pick: (Int) -> Unit) {
         val dialog = android.app.Dialog(this).apply { requestWindowFeature(android.view.Window.FEATURE_NO_TITLE) }
+        dialog.setCancelable(true)
+        dialog.setCanceledOnTouchOutside(true)
+        renderChoose(dialog, title, items, message, checked, focus, widthDp, pick = pick)
+        dialog.show()
+    }
+
+    /**
+     * Builds a choose-style list into an existing [dialog] — used by [choose] and by a screen that keeps one dialog open
+     * and swaps its content, so a modal can stay up through interactions instead of closing and reopening. When
+     * [dismissOnPick] is false the dialog stays open after a row is tapped (the caller re-renders); [onClose] overrides
+     * the top close button's action (defaults to dismissing the dialog).
+     */
+    protected fun renderChoose(dialog: android.app.Dialog, title: String, items: List<String>, message: String? = null,
+                               checked: Int = -1, focus: Int = maxOf(checked, 0),
+                               widthDp: Int = if (items.size > 8) 300 else 340, dismissOnPick: Boolean = true,
+                               onClose: (() -> Unit)? = null, pick: (Int) -> Unit) {
         val list = column(Gravity.START).apply { setPadding(dp(12), dp(14), dp(12), dp(14)) }
         val words = column(Gravity.START, text(title, BODY, bold = true)).apply { setPadding(dp(16), 0, dp(16), dp(10)) }
         message?.let { words.addView(text(it, SMALL, color = TEXT_2).marginTop(6)) }
-        list.addView(words, LinearLayout.LayoutParams(-1, -2))
+        // A phone has no Back key: a list of choices gets a close button (an OK-only message already has its button).
+        val head = LinearLayout(this).apply { gravity = Gravity.TOP }
+        head.addView(words, LinearLayout.LayoutParams(0, -2, 1f))
+        if (Handheld.isHandheld(this) && items.size > 1) head.addView(closeButton { onClose?.invoke() ?: dialog.dismiss() }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        list.addView(head, LinearLayout.LayoutParams(-1, -2))
         val rows = items.mapIndexed { i, label ->
             text(label, BODY).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -944,7 +1276,7 @@ abstract class Screen : Activity() {
                     }, null)
                 }
                 rowFocus()
-                setOnClickListener { dialog.dismiss(); pick(i) }
+                setOnClickListener { if (dismissOnPick) dialog.dismiss(); pick(i) }
                 list.addView(this, LinearLayout.LayoutParams(-1, -2))
             }
         }
@@ -963,11 +1295,12 @@ abstract class Screen : Activity() {
         })
         dialog.window?.apply {
             setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
-            setLayout(dp(widthDp), -2) // a long list of names needs less width
+            setLayout(minOf(dp(widthDp), resources.displayMetrics.widthPixels - dp(2 * 16)), -2) // a long list of names needs less width
             setDimAmount(0.6f)
         }
-        dialog.show()
-        rows.getOrNull(focus)?.requestFocus()
+        // Focus once the row is attached: the dialog may be shown just after this (a fresh choose) or already be up
+        // (a persistent dialog swapping content), so deferring covers both.
+        rows.getOrNull(focus)?.let { row -> row.post { if (dialog.isShowing) row.requestFocus() } }
     }
 
     /** Highlights come from CHANGELOG.md; the full release notes remain one remote action away. */
@@ -1284,6 +1617,7 @@ abstract class Screen : Activity() {
 
     companion object {
         private var loadedFonts: Fonts? = null // main thread only
+        /** The side margin; narrower in portrait ([Handheld.layoutFor]). */
         var PAD = 48
         const val TILE_RADIUS = 8
         const val GLASS_INSET = 28 // dp a glass panel sits in from the screen's edges
@@ -1291,8 +1625,10 @@ abstract class Screen : Activity() {
         const val FROST_READING = 0.35f
         const val FROST_DENSE = 0.55f
         var HERO_W = 520 // dp: a title's block on Home and its page, half the screen so the story reads in full lines
-        var BUTTON_H = 34
+        var BUTTON_H = 34 // dp; the five heights below are raised for touch by [Handheld.layoutFor]
         var ICON_BUTTON_H = 38
+        const val SHORT_LIST = 5 // "What's new" entries shown before See all changes
+        const val WHATS_NEW_W = 480 // dp
         var CHIP_H = 24 // the mocks' 46–48 px chips
         const val CARD_GROW = 1.06f
         const val GRID_GROW = 1.05f
