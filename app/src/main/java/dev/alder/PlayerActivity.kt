@@ -1625,7 +1625,8 @@ class PlayerActivity : Screen() {
         sources.forEachIndexed { i, s ->
             val langs = s.audioLanguages
             if (langs.isEmpty()) groups.getOrPut("") { ArrayList() }.add(i)
-            else langs.distinct().forEach { groups.getOrPut(it) { ArrayList() }.add(i) }
+            // Normalise the tag (spa/es/esla all mean Spanish) so each language shows once, not once per source's spelling.
+            else langs.distinct().forEach { groups.getOrPut(Languages.code(it) ?: it) { ArrayList() }.add(i) }
         }
         // Fall back to the file's own audio tracks only when no source names a language; otherwise show the deduped
         // language list (10 French sources still collapse to one "French" entry, alongside "Original" if any untagged).
@@ -4224,7 +4225,7 @@ class PlayerActivity : Screen() {
         val embeddedActive = audioPicked && selectedEmbedded in audio.indices
         // "Original"/blank is English for dedup and selection, so the original dub and an embedded English track
         // don't both appear.
-        fun langKey(code: String?) = (if (code.isNullOrBlank()) "en" else code).lowercase()
+        fun langKey(code: String?) = (if (code.isNullOrBlank()) "en" else (Languages.code(code) ?: code)).lowercase()
         val embeddedChoices = audio.mapIndexed { i, group ->
             val format = group.getTrackFormat(0)
             TrackChoice(id = "audio:$i", name = trackName(format, true), langCode = Languages.code(format.language))
@@ -4328,10 +4329,14 @@ class PlayerActivity : Screen() {
             if (track.id.startsWith("dub:")) {
                 val idx = track.id.removePrefix("dub:").toIntOrNull() ?: return
                 if (idx in sources.indices && idx != at) {
+                    // A picked language sticks for this title; picking Original clears it so the default plays going forward.
                     track.langCode?.let {
                         wantAudio = it
                         Settings.pickedInPlayer(this@PlayerActivity, metaId, audio = it)
                         Settings.addRecentAudio(this@PlayerActivity, it)
+                    } ?: run {
+                        wantAudio = ""
+                        Settings.pickedInPlayer(this@PlayerActivity, metaId, audio = "")
                     }
                     val resumeAt = position()
                     at = idx
