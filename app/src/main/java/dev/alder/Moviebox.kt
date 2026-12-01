@@ -439,6 +439,14 @@ object Moviebox {
         return MBSubjectMatch(family.take(MAX_DUBS), originalId, found.subject.text("title") ?: name)
     }
 
+    /** The dub family (subjectId to language code) for an IMDb id, via the proven title lookup + search + detail matcher. */
+    fun familyMembers(imdb: String, type: String): List<Pair<String, String?>> =
+        runCatching {
+            val id = if (imdb.startsWith("tt")) imdb else "tt$imdb"
+            val (name, year) = getTitle(id, type)
+            findSubject(name, year, type).family.map { it.subjectId to toLangCode(null, it.lanName) }
+        }.getOrDefault(emptyList())
+
     private fun keysOf(v: Any?): List<String> = (v as? JSONObject)?.keys()?.asSequence()?.toList() ?: emptyList()
 
     // One family member -> { url, sources[], subtitles[] }, or null when it has no playable stream.

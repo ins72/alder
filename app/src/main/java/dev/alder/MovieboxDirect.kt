@@ -83,45 +83,60 @@ object MovieboxDirect {
     // ── Search Moviebox by title → ALL subject IDs (one per language/dub family member) ──
     // Returns (subjectId, languageCode?) so each member's dub language tags its streams; without it every stream
     // looked like the untagged original and the Audio tab could only ever show one language.
-    private fun movieboxSubjectIds(context: Context, name: String, year: Int?, identity: ClientIdentity): List<Pair<String, String?>> {
+    private fun movieboxSubjectIds(context: Context, name: String, year: Int?, identity: ClientIdentity, type: String, imdb: String): List<Pair<String, String?>> {
+        // Prefer the proven Moviebox title lookup + search + detail matcher (its search endpoint is more reliable
+        // than the raw one below); streams are still fetched directly per member, so this stays fast and host-direct.
+        Moviebox.familyMembers(imdb, type).takeIf { it.isNotEmpty() }?.let { return it }
         val wanted = compactTitle(name)
+        fun idOf(s: org.json.JSONObject): String =
+            s.optString("subjectId", "").ifEmpty { s.optString("id", "") }
+                .ifEmpty { s.optLong("id").let { if (it > 0) it.toString() else "" } }
         val out = mutableListOf<Pair<String, String?>>()
         val seen = mutableSetOf<String>()
         val queries = LinkedHashSet<String>()
         queries.add(name)
         queries.add(name.replace("\u2019".toRegex(), "'").replace("\u2018".toRegex(), "'"))
         queries.add(name.split(" - |:|\\|".toRegex()).first())
+        var best: org.json.JSONObject? = null
+        var bestScore = Int.MIN_VALUE
         for (q in queries.take(3)) {
             if (q.isBlank()) continue
-            // exact match first
             for (subject in movieboxSearch(context, q, 1, identity)) {
-                val sName = subject.optString("name", "")
+                val id = idOf(subject)
+                if (id.isEmpty()) continue
                 val sYear = subject.optString("year", "").toIntOrNull()
                     ?: subject.optString("releaseInfo", "").toIntOrNull()
                     ?: subject.optString("released", "").toIntOrNull()
-                if (compactTitle(sName) == wanted &&
-                    (year == null || sYear == null || sYear == year)) {
-                    val id = subject.optString("subjectId", "")
-                        ?: subject.optString("id", "")
-                        ?: subject.optLong("id").let { if (it > 0) it.toString() else null }
-                    if (id != null && seen.add(id)) out.add(id to langCodeOf(subject))
+                if (year != null && sYear != null && sYear != year) continue
+                val c = compactTitle(subject.optString("name", ""))
+                val score = when {
+                    c == wanted -> 3
+                    c.startsWith(wanted) || wanted.startsWith(c) -> 2
+                    else -> 0
                 }
+                if (score > bestScore) { bestScore = score; best = subject }
+                if (score > 0 && seen.add(id)) out.add(id to langCodeOf(subject))
             }
-            // prefix match with year agreement
-            for (subject in movieboxSearch(context, q, 1, identity)) {
-                val sName = subject.optString("name", "")
-                val sYear = subject.optString("year", "").toIntOrNull()
-                    ?: subject.optString("releaseInfo", "").toIntOrNull()
-                    ?: subject.optString("released", "").toIntOrNull()
-                if ((compactTitle(sName).startsWith(wanted) ||
-                    wanted.startsWith(compactTitle(sName))) &&
-                    (year == null || sYear == null || sYear == year)) {
-                    val id = subject.optString("subjectId", "")
-                        ?: subject.optString("id", "")
-                        ?: subject.optLong("id").let { if (it > 0) it.toString() else null }
-                    if (id != null && seen.add(id)) out.add(id to langCodeOf(subject))
+        }
+        // The detail's dub list is the authoritative language-per-member source (search hits rarely carry lanName).
+        val firstId = out.firstOrNull()?.first ?: best?.let(::idOf)?.takeIf { it.isNotEmpty() }
+        if (firstId != null) {
+            runCatching {
+                val resp = requestWithSession(context, "GET", detailsUrl(firstId), null, identity)
+                val data = parseResponse(resp)
+                val subject = data.optJSONObject("subject") ?: data.optJSONObject("data") ?: data
+                val detailed = mutableListOf<Pair<String, String?>>()
+                val seen2 = mutableSetOf<String>()
+                for (d in subject.optJSONArray("dubs")?.objects() ?: emptyList()) {
+                    val sid = idOf(d)
+                    if (sid.isEmpty() || !seen2.add(sid)) continue
+                    detailed.add(sid to langCodeOf(d))
                 }
-            }
+                if (detailed.isNotEmpty()) {
+                    if (detailed.none { it.first == firstId }) detailed.add(0, firstId to best?.let(::langCodeOf))
+                    detailed
+                } else null
+            }.getOrNull()?.let { return it }
         }
         return out
     }
@@ -690,7 +705,7 @@ object MovieboxDirect {
         android.util.Log.i("AlderMovieboxDirect", "title=$title")
 
         // Search Moviebox by title → ALL subject IDs (one per language/dub family member)
-        val subjectIds = movieboxSubjectIds(context, title, null, identity)
+        val subjectIds = movieboxSubjectIds(context, title, null, identity, type, imdbId)
         if (subjectIds.isEmpty()) {
             android.util.Log.w("AlderMovieboxDirect", "moviebox subject not found for $title")
             return emptyList()
@@ -917,7 +932,7 @@ object MovieboxDirect {
         }
 
         // Search Moviebox by title → subjectId (use first family member for subtitles)
-        val subjectId = movieboxSubjectIds(context, title, null, identity).firstOrNull()?.first
+        val subjectId = movieboxSubjectIds(context, title, null, identity, type, imdbId).firstOrNull()?.first
         if (subjectId == null) {
             android.util.Log.w("AlderMovieboxDirect", "moviebox subject not found for $title (subtitles)")
             return emptyList()
