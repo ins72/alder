@@ -2278,12 +2278,13 @@ class PlayerActivity : Screen() {
         // Header: poster + name / current-episode / facts.
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val posterUrl = m?.poster ?: intent.getStringExtra("poster")
-        val narrow = resources.displayMetrics.widthPixels < dp(360)
-        if (!posterUrl.isNullOrBlank() && !narrow) {
-            header.addView(android.widget.ImageView(this).apply {
-                setImageURI(android.net.Uri.parse(posterUrl))
-                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-            }, LinearLayout.LayoutParams(dp(110), dp(165)).apply { marginEnd = dp(14) })
+        val narrow = resources.displayMetrics.widthPixels < dp(300)
+        val posterW = if (narrow) dp(84) else dp(110)
+        val posterH = if (narrow) dp(126) else dp(165)
+        if (!posterUrl.isNullOrBlank()) {
+            val poster = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }
+            Images.load(posterUrl, poster, posterW, orElse = m?.background)
+            header.addView(poster, LinearLayout.LayoutParams(posterW, posterH).apply { marginEnd = dp(14) })
         }
         val headText = column(Gravity.START)
         // The title's logo artwork (wordmark) when the add-on provides one, like the reference; else the plain name.
@@ -2385,12 +2386,12 @@ class PlayerActivity : Screen() {
         actions.addView(fullDetails)
         card.addView(actions)
 
-        // Dock to the left edge as a full-height side sheet (like the reference's side panel), leaving the video visible.
+        // Dock to the right edge as a full-height side sheet, leaving the video visible on the left.
         val cardWidth = minOf((resources.displayMetrics.widthPixels * 0.8).toInt(), dp(620))
         val cardHeight = resources.displayMetrics.heightPixels - dp(54)
         infoPanel.addView(withClose(card) { dismissInfo() },
-            FrameLayout.LayoutParams(cardWidth, cardHeight, Gravity.START or Gravity.TOP).apply {
-                leftMargin = dp(27); topMargin = dp(27)
+            FrameLayout.LayoutParams(cardWidth, cardHeight, Gravity.END or Gravity.TOP).apply {
+                rightMargin = dp(27); topMargin = dp(27)
             })
         if (Handheld.isHandheld(this)) {
             card.isClickable = true // a tap on the card itself does nothing
