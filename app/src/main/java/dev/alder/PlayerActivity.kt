@@ -2318,6 +2318,7 @@ class PlayerActivity : Screen() {
         var episodeScroll: android.widget.ScrollView? = null
         var selectedChip: View? = null
         var currentRow: View? = null
+        var initialScroll = true // only the first open jumps to the playing episode; later season switches start at E1
         if (isEpi) {
             // Season chips + full-width episode list: pick a season, then tap an episode to play it.
             val videos = m.videos
@@ -2334,7 +2335,7 @@ class PlayerActivity : Screen() {
                 videos.filter { it.season == selectedSeason }.sortedBy { it.episode }.forEach { v ->
                     val row = episodeRow(v, watched, v.id == videoId, m.background) { playEpisode(v) }
                     list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
-                    if (v.id == videoId) currentRow = row
+                    if (initialScroll && v.id == videoId) currentRow = row
                     if (focusTarget == null && v.id == videoId) focusTarget = row
                 }
                 episodeScroll.addView(list, FrameLayout.LayoutParams(-1, -2))
@@ -2343,7 +2344,16 @@ class PlayerActivity : Screen() {
                 seasonRow.removeAllViews()
                 seasons.forEach { s ->
                     val c = chip(seasonLabel(s), selected = s == selectedSeason).apply {
-                        setOnClickListener { selectedSeason = s; rebuildSeasons(); rebuildEpisodes() }
+                        setOnClickListener {
+                            selectedSeason = s
+                            initialScroll = false
+                            rebuildSeasons(); rebuildEpisodes()
+                            // A manual season change starts at episode 1 and keeps the chosen chip centred.
+                            val ss = seasonScroll!!; val es = episodeScroll
+                            ss.post { ss.smoothScrollTo((selectedChip?.let { it.left - (ss.width - it.width) / 2 } ?: 0).coerceAtLeast(0), 0) }
+                            es.post { es.smoothScrollTo(0, 0) }
+                            selectedChip?.requestFocus()
+                        }
                     }
                     c.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) }
                     seasonRow.addView(c)
