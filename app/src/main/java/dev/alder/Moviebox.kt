@@ -309,57 +309,69 @@ object Moviebox {
         val exact = ArrayList<JSONObject>()
         val loose = ArrayList<JSONObject>()
         var searchError: Throwable? = null
+        var differs = 0
+        var searchWorked = false
         val notes = ArrayList<String>()
 
         data class Step(val q: String, val label: String, val path: String)
-        val steps = ArrayList<Step>()
-        for (s in queries) steps.add(Step(s, "search \"$s\"", "/api/search?q=${enc(s)}"))
-        for (n in listOf(2, 3)) steps.add(Step(queries[0], "search \"${queries[0]}\" p$n", "/api/search?q=${enc(queries[0])}&page=$n"))
-        for (s in queries) steps.add(Step(s, "search all \"$s\"", "/api/search/all?q=${enc(s)}"))
-        for (n in listOf(2, 3)) steps.add(Step(queries[0], "search all \"${queries[0]}\" p$n", "/api/search/all?q=${enc(queries[0])}&page=$n"))
+        val cheap = ArrayList<Step>()
+        val slow = ArrayList<Step>()
+        for (s in queries) cheap.add(Step(s, "search \"$s\"", "/api/search?q=${enc(s)}"))
+        for (n in listOf(2, 3)) cheap.add(Step(queries[0], "search \"${queries[0]}\" p$n", "/api/search?q=${enc(queries[0])}&page=$n"))
+        for (s in queries) slow.add(Step(s, "search all \"$s\"", "/api/search/all?q=${enc(s)}"))
+        for (n in listOf(2, 3)) slow.add(Step(queries[0], "search all \"${queries[0]}\" p$n", "/api/search/all?q=${enc(queries[0])}&page=$n"))
 
-        var differs = 0
-        var searchWorked = false
-        for (step in steps) {
-            val search = try {
-                json("$BASE2${step.path}")
-            } catch (e: Throwable) {
-                searchError = e
-                notes.add("${step.label} failed: ${e.message}")
-                continue
-            }
-            searchWorked = true
-            val list: List<JSONObject> = when (search) {
-                is JSONArray -> search.objects()
-                is JSONObject -> (
-                    search.optJSONArray("items")
-                        ?: search.optJSONArray("results")
-                        ?: search.optJSONObject("data")?.optJSONArray("items")
-                    )?.objects() ?: emptyList()
-                else -> emptyList()
-            }
-            notes.add("${step.label}: ${list.size} items${if (list.isEmpty()) " (keys: ${keysOf(search).take(6)})" else ""}")
-            for (i in list) {
-                val sid = i.text("subject_id")
-                val slug = i.text("slug")
-                if (sid == null || !SAFE_ID.matches(sid) || slug == null || !SAFE_SLUG.matches(slug) || seenIds.contains(sid)) continue
-                val have = compactTitle(i.text("name"))
-                if (have.isEmpty()) continue
-                if (have != wanted && differs < 4) {
-                    differs += 1
-                    notes.add("title \"${i.text("name")}\" differs")
+        // The cheap /api/search steps run in parallel (one round-trip instead of ~5 sequential calls); the slow
+        // /api/search/all fallback runs only when none of them found an exact title match. This cut the family
+        // lookup from ~25 s to a few seconds, so a title's dub list no longer arrives half a minute late.
+        val searchPool = java.util.concurrent.Executors.newFixedThreadPool(6)
+        val lock = Any()
+        fun runSteps(steps: List<Step>) {
+            val tasks = steps.map { step ->
+                java.util.concurrent.Callable {
+                    val search = try {
+                        json("$BASE2${step.path}")
+                    } catch (e: Throwable) {
+                        synchronized(lock) { searchError = e; notes.add("${step.label} failed: ${e.message}") }
+                        return@Callable
+                    }
+                    val list: List<JSONObject> = when (search) {
+                        is JSONArray -> search.objects()
+                        is JSONObject -> (
+                            search.optJSONArray("items")
+                                ?: search.optJSONArray("results")
+                                ?: search.optJSONObject("data")?.optJSONArray("items")
+                            )?.objects() ?: emptyList()
+                        else -> emptyList()
+                    }
+                    synchronized(lock) {
+                        searchWorked = true
+                        notes.add("${step.label}: ${list.size} items${if (list.isEmpty()) " (keys: ${keysOf(search).take(6)})" else ""}")
+                        for (i in list) {
+                            val sid = i.text("subject_id")
+                            val slug = i.text("slug")
+                            if (sid == null || !SAFE_ID.matches(sid) || slug == null || !SAFE_SLUG.matches(slug) || seenIds.contains(sid)) continue
+                            val have = compactTitle(i.text("name"))
+                            if (have.isEmpty()) continue
+                            if (have != wanted && differs < 4) {
+                                differs += 1
+                                notes.add("title \"${i.text("name")}\" differs")
+                            }
+                            if (have == wanted) {
+                                seenIds.add(sid); exact.add(i)
+                            } else if (year != null && wanted.length >= 5 && have.length >= 5 && (have.startsWith(wanted) || wanted.startsWith(have))) {
+                                seenIds.add(sid); loose.add(i)
+                            }
+                        }
+                    }
                 }
-                if (have == wanted) {
-                    seenIds.add(sid); exact.add(i)
-                } else if (year != null && wanted.length >= 5 && have.length >= 5 && (have.startsWith(wanted) || wanted.startsWith(have))) {
-                    seenIds.add(sid); loose.add(i)
-                }
             }
-            // Keep scanning the cheap /api/search pages (all spellings + pages 2-3 of the main query) so every
-            // "Title [Language]" dub sibling is collected, not just page 1 — a dub on page 2 would otherwise be
-            // missing from the language list. Only stop early once the slow /api/search/all fallback finds a hit.
-            if (exact.isNotEmpty() && step.path.contains("/all")) break
+            try { searchPool.invokeAll(tasks) } catch (_: Throwable) {}
         }
+        runSteps(cheap)
+        // Only fall back to the slow "search all" pages when the cheap searches found no exact title.
+        if (exact.isEmpty()) runSteps(slow)
+        searchPool.shutdown()
 
         val byOriginalFirst = compareBy<JSONObject> { if (hasDubSuffix(it.text("name"))) 1 else 0 }
         val hits = ArrayList<JSONObject>()

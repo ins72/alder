@@ -531,6 +531,12 @@ class PlayerActivity : Screen() {
     private var chosenSub: Subtitle? = null
     private val readySubs = mutableMapOf<String, SubtitleFiles.Ready?>() // add-on subtitle link -> local UTF-8 file
     private var selectAddonSub = false
+    // A late add-on subtitle is rendered in our own overlay (parsed from the file) and time-synced to playback, so
+    // attaching it never reloads/re-prepares the video (Media3 can't add a side-loaded track to a playing item).
+    private data class OverlayCue(val start: Long, val end: Long, val text: CharSequence)
+    private var subtitleOverlay: TextView? = null
+    private var overlayCues: List<OverlayCue> = emptyList()
+    private var overlayActive = false
     // The languages to start with: what was picked in Audio & subtitles for this title before (the next episode, a
     // resume), else the profile's Settings. Picks in the menu change them, are kept for the title, and hold when the
     // player moves to another source.
@@ -738,6 +744,9 @@ class PlayerActivity : Screen() {
             addView(view, FrameLayout.LayoutParams(-1, -1))
             addView(backdropArt, FrameLayout.LayoutParams(-1, -1))
             addView(backdropShade, FrameLayout.LayoutParams(-1, -1))
+            addView(subtitleOverlayView(), FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                leftMargin = dp(24); rightMargin = dp(24); bottomMargin = dp(64)
+            })
             addView(pausedShade, FrameLayout.LayoutParams(-1, -1))
             addView(controls, FrameLayout.LayoutParams(-1, -1))
             addView(options, FrameLayout.LayoutParams(-1, -1))
@@ -1122,11 +1131,9 @@ class PlayerActivity : Screen() {
                 if (attach != null && chosenSub == null) {
                     chosenSub = attach
                     if (prepared) {
-                        selectAddonSub = true
-                        val pos = position()
-                        val play = if (paused || stopped) checkpoint.resumeOnReturn else player.playWhenReady
-                        if (paused || stopped) pendingForegroundAction = { load(pos, play = play) }
-                        else load(pos, play = play)
+                        // Playback is already running: render the subtitle in our overlay instead of reloading the
+                        // video (Media3 can't add a side-loaded text track to a playing item without re-preparing).
+                        attachOverlaySub(attach)
                     } else if (beginStarted) {
                         selectAddonSub = true
                     }
@@ -1354,6 +1361,10 @@ class PlayerActivity : Screen() {
         // then load runs again. A new source lets the last one go.
         if (openedFor !== attempt) {
             prepared = false
+            overlayActive = false
+            overlayCues = emptyList()
+            main.removeCallbacks(overlayTick)
+            subtitleOverlay?.visibility = View.GONE
             if (player.playbackState != Player.STATE_IDLE) player.stop()
             retryWithPcm = false
             audioPicked = false
@@ -1881,8 +1892,103 @@ class PlayerActivity : Screen() {
         }
         record()
         autoQuality()
+        updateOverlaySub()
         if (++ticks % 6 == 0) push()
         main.postDelayed(tickTask, TICK)
+    }
+
+    /** The bottom subtitle overlay (our own, for late add-on subtitles that can't be attached without a reload). */
+    private fun subtitleOverlayView(): TextView = text("", BODY, bold = true, color = TUNGSTEN).apply {
+        gravity = Gravity.CENTER_HORIZONTAL
+        setShadowLayer(dp(3).toFloat(), 0f, 0f, 0xFF000000.toInt())
+        setPadding(dp(10), dp(6), dp(10), dp(6))
+        isFocusable = false
+        visibility = View.GONE
+        subtitleOverlay = this
+        applyOverlayStyle()
+    }
+
+    /** Mirror Settings' subtitle size, colour and background onto the overlay, like the ExoPlayer SubtitleView. */
+    private fun applyOverlayStyle() {
+        val ov = subtitleOverlay ?: return
+        val px = resources.displayMetrics.heightPixels * SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * Settings.subtitleSize(this) / 100f
+        ov.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px)
+        ov.setTextColor(Settings.subtitleColor(this))
+        ov.setBackgroundColor(if (Settings.subtitleBackground(this)) 0xB3000000.toInt() else Color.TRANSPARENT)
+    }
+
+    /** Parse a downloaded add-on subtitle file (SRT/VTT) into timed cues and show it in the overlay — no reload. */
+    private fun attachOverlaySub(sub: Subtitle) {
+        chosenSub = sub
+        selectAddonSub = true // keep ExoPlayer's own text track off; the overlay is the subtitle now
+        readySubs[sub.url]?.let { showOverlayCues(it.file); return }
+        // Not prepared yet: fetch + unpack it off the main thread, then show it without touching the video.
+        background({ SubtitleFiles.prepare(java.io.File(cacheDir, "subtitles"), sub) }) { r ->
+            val ready = r.getOrNull()
+            readySubs[sub.url] = ready
+            if (ready != null && chosenSub?.url == sub.url && !isFinishing && !isDestroyed) showOverlayCues(ready.file)
+        }
+    }
+
+    private fun showOverlayCues(file: java.io.File) {
+        overlayCues = runCatching { parseSubtitleCues(file.readText()) }.getOrDefault(emptyList())
+        overlayActive = overlayCues.isNotEmpty()
+        updateOverlaySub()
+        startOverlayLoop()
+    }
+
+    /** Show the cue covering the current playback position (offset by [subDelay]); hide when none is active. */
+    private fun updateOverlaySub() {
+        val ov = subtitleOverlay ?: return
+        if (!overlayActive) { if (ov.visibility != View.GONE) ov.visibility = View.GONE; return }
+        val t = position() - subDelay
+        val cue = overlayCues.firstOrNull { t in it.start until it.end }
+        if (cue == null) { if (ov.visibility != View.GONE) ov.visibility = View.GONE; return }
+        if (ov.text != cue.text) ov.text = cue.text
+        ov.visibility = View.VISIBLE
+    }
+
+    // The overlay can't ride the 10 s tick; refresh it on its own short loop while a cue set is active.
+    private val overlayTick: Runnable = Runnable {
+        updateOverlaySub()
+        if (overlayActive) main.postDelayed(overlayTick, OVERLAY_TICK)
+    }
+
+    private fun startOverlayLoop() {
+        if (!overlayActive) return
+        main.removeCallbacks(overlayTick)
+        main.post(overlayTick)
+    }
+
+    /** Minimal SRT/VTT parser: [hh:]mm:ss[,.]mmm --> [hh:]mm:ss[,.]mmm, then the text lines until a blank line. */
+    private fun parseSubtitleCues(raw: String): List<OverlayCue> {
+        val out = ArrayList<OverlayCue>()
+        val blocks = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n\n")
+        val arrow = "-->"
+        for (block in blocks) {
+            val lines = block.split("\n").filter { it.isNotBlank() }
+            val ti = lines.indexOfFirst { it.contains(arrow) }
+            if (ti < 0) continue
+            val stamp = lines[ti].substringBefore(arrow).trim() to lines[ti].substringAfter(arrow).trim().split(" ")[0]
+            val start = parseStamp(stamp.first) ?: continue
+            val end = parseStamp(stamp.second) ?: continue
+            val body = lines.drop(ti + 1).joinToString("\n").trim()
+            if (body.isEmpty()) continue
+            // Render the markup the way the ExoPlayer SubtitleView does (<i>, <b>, <font>), and drop ASS override
+            // blocks like {\an8} that would otherwise show as literal text.
+            val styled = android.text.Html.fromHtml(body.replace(Regex("""\{[^}]*\}"""), ""), android.text.Html.FROM_HTML_MODE_LEGACY)
+            out.add(OverlayCue(start, end, styled))
+        }
+        return out
+    }
+
+    private fun parseStamp(s: String): Long? {
+        val m = Regex("""(?:(\d+):)?(\d+):(\d+)[,.](\d+)""").find(s) ?: return null
+        val h = m.groupValues[1].ifEmpty { "0" }.toLong()
+        val mm = m.groupValues[2].toLong()
+        val ss = m.groupValues[3].toLong()
+        val ms = m.groupValues[4].padEnd(3, '0').take(3).toLong()
+        return ((h * 3600 + mm * 60 + ss) * 1000) + ms
     }
 
     /** Auto quality, the other half of [stalled]: once a downscale has played stably for [STABLE_MS], try the next
@@ -2303,6 +2409,9 @@ class PlayerActivity : Screen() {
             background = videoGlass(16)
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
+        // The whole modal is the single scroller: the description shows in full (no inner scroll box) and
+        // everything — facts, synopsis, cast/episodes, actions — scrolls together as one column.
+        val cardScroll = ScrollView(this).apply { isFocusable = false; addView(card) }
 
         // Header: logo / name + facts, spanning the full modal width (no poster).
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -2331,20 +2440,18 @@ class PlayerActivity : Screen() {
         card.addView(header)
 
         // Synopsis: the current episode's overview for a TV show (when it has one), else the title's description.
-        // Capped relative to the screen and scrollable when long, so the season/episode list keeps its height.
+        // Shown in full as part of the modal's single scroll column (no separate scroll box).
         val desc = (if (isEpi) currentVideo?.overview else null)?.takeIf { it.isNotBlank() } ?: m?.description
         if (!desc.isNullOrBlank()) {
-            val descCap = (resources.displayMetrics.heightPixels * 0.15).toInt()
-            val descScroll = MaxHeightScrollView(this, descCap).apply { isFocusable = false }
-            descScroll.addView(text(desc, SMALL, color = TEXT_2).apply { maxLines = Int.MAX_VALUE })
-            card.addView(descScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+            card.addView(text(desc, SMALL, color = TEXT_2).apply { maxLines = Int.MAX_VALUE },
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
 
         var focusTarget: View? = null
         // Hoisted so that, once the sheet is laid out, we can scroll the current season chip and
         // playing episode into view (e.g. Family Guy S20 — don't make the user scroll to it).
         var seasonScroll: android.widget.HorizontalScrollView? = null
-        var episodeScroll: android.widget.ScrollView? = null
+        var episodeScroll: LinearLayout? = null
         var selectedChip: View? = null
         var currentRow: View? = null
         var initialScroll = true // only the first open jumps to the playing episode; later season switches start at E1
@@ -2355,7 +2462,7 @@ class PlayerActivity : Screen() {
             val seasons = videos.map { it.season }.distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
             var selectedSeason = currentVideo!!.season
             val seasonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            episodeScroll = android.widget.ScrollView(this).apply { isFocusable = false }
+            episodeScroll = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; isFocusable = false }
             val episodeScroll = episodeScroll!!
             fun seasonLabel(s: Int) = if (s > 0) getString(R.string.season_number, s) else getString(R.string.season_specials)
             fun rebuildEpisodes() {
@@ -2367,7 +2474,7 @@ class PlayerActivity : Screen() {
                     if (initialScroll && v.id == videoId) currentRow = row
                     if (focusTarget == null && v.id == videoId) focusTarget = row
                 }
-                episodeScroll.addView(list, FrameLayout.LayoutParams(-1, -2))
+                episodeScroll.addView(list, LinearLayout.LayoutParams(-1, -2))
             }
             fun rebuildSeasons() {
                 seasonRow.removeAllViews()
@@ -2378,9 +2485,9 @@ class PlayerActivity : Screen() {
                             initialScroll = false
                             rebuildSeasons(); rebuildEpisodes()
                             // A manual season change starts at episode 1 and keeps the chosen chip centred.
-                            val ss = seasonScroll!!; val es = episodeScroll
+                            val ss = seasonScroll!!
                             ss.post { ss.smoothScrollTo((selectedChip?.let { it.left - (ss.width - it.width) / 2 } ?: 0).coerceAtLeast(0), 0) }
-                            es.post { es.smoothScrollTo(0, 0) }
+                            cardScroll.post { cardScroll.smoothScrollTo(0, 0) }
                             selectedChip?.requestFocus()
                         }
                     }
@@ -2393,20 +2500,18 @@ class PlayerActivity : Screen() {
             seasonScroll = android.widget.HorizontalScrollView(this).apply { isFocusable = false; addView(seasonRow) }
             val seasonScroll = seasonScroll!!
             card.addView(seasonScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
-            card.addView(episodeScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            card.addView(episodeScroll, LinearLayout.LayoutParams(-1, -2))
             rebuildSeasons()
             rebuildEpisodes()
         } else {
-            // Movie: scrollable cast (the synopsis is shown above the fold).
-            val right = column(Gravity.START)
+            // Movie: cast chips flow inline as part of the modal's single scroll column.
             val castNames = m?.castMembers?.map { it.name }.orEmpty()
             if (castNames.isNotEmpty()) {
                 val castRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                 castNames.take(6).forEach { castRow.addView(chip(it)) }
-                right.addView(castRow.apply { marginTop(10) })
+                castRow.marginTop(10)
+                card.addView(castRow, LinearLayout.LayoutParams(-1, -2))
             }
-            val scroll = android.widget.ScrollView(this).apply { isFocusable = false; addView(right) }
-            card.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
 
         // Actions: Start over (restart this title) and Full details (explicit opt-in to the full page).
@@ -2439,7 +2544,7 @@ class PlayerActivity : Screen() {
         // Dock to the right edge as a full-height side sheet, leaving the video visible on the left.
         val cardWidth = minOf((resources.displayMetrics.widthPixels * 0.7).toInt(), dp(480))
         val cardHeight = resources.displayMetrics.heightPixels - dp(54)
-        infoPanel.addView(withClose(card) { dismissInfo() },
+        infoPanel.addView(withClose(cardScroll) { dismissInfo() },
             FrameLayout.LayoutParams(cardWidth, cardHeight, Gravity.END or Gravity.TOP).apply {
                 rightMargin = dp(27); topMargin = dp(27)
             })
@@ -2452,11 +2557,15 @@ class PlayerActivity : Screen() {
         if (isEpi) {
             // After layout, centre the current season chip (horizontal) and playing episode (vertical)
             // so a long-running show opens on where you actually are, not on S1E1.
-            val ss = seasonScroll; val es = episodeScroll
+            val ss = seasonScroll
             val chip = selectedChip; val row = currentRow
             infoPanel.post {
                 chip?.let { ss?.smoothScrollTo((it.left - (ss.width - it.width) / 2).coerceAtLeast(0), 0) }
-                row?.let { es?.smoothScrollTo(0, (it.top - (es.height - it.height) / 2).coerceAtLeast(0)) }
+                row?.let {
+                    val rl = IntArray(2); it.getLocationInWindow(rl)
+                    val cl = IntArray(2); cardScroll.getLocationInWindow(cl)
+                    cardScroll.smoothScrollTo(0, (rl[1] - cl[1] - (cardScroll.height - it.height) / 2).coerceAtLeast(0))
+                }
             }
         }
     }
@@ -3817,6 +3926,7 @@ class PlayerActivity : Screen() {
             view.subtitleView?.setStyle(CaptionStyleCompat(Settings.subtitleColor(this@PlayerActivity),
                 if (currentBg) 0xB3000000.toInt() else Color.TRANSPARENT, Color.TRANSPARENT,
                 CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW, Color.BLACK, null))
+            applyOverlayStyle()
         }
 
         val colors = listOf(
@@ -4098,12 +4208,12 @@ class PlayerActivity : Screen() {
                     track.langCode?.let { Settings.addRecentSubtitle(this@PlayerActivity, it) }
                 }
                 player.trackSelectionParameters = when {
-                    i == 0 -> p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
-                    sub == null -> p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                        .setOverrideForType(TrackSelectionOverride(subs[i - 1].mediaTrackGroup, 0)).build()
+                    i == 0 -> { overlayActive = false; main.removeCallbacks(overlayTick); subtitleOverlay?.visibility = View.GONE; p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build() }
+                    sub == null -> { overlayActive = false; main.removeCallbacks(overlayTick); subtitleOverlay?.visibility = View.GONE; p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .setOverrideForType(TrackSelectionOverride(subs[i - 1].mediaTrackGroup, 0)).build() }
                     sub.url == chosenSub?.url && loaded != null -> p.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                         .setOverrideForType(TrackSelectionOverride(loaded.mediaTrackGroup, 0)).build()
-                    else -> { chosenSub = sub; subDelay = 0L; textRenderer?.offsetUs = 0L; selectAddonSub = true; load(position(), play = player.playWhenReady); return }
+                    else -> { chosenSub = sub; subDelay = 0L; textRenderer?.offsetUs = 0L; selectAddonSub = true; overlayActive = false; main.removeCallbacks(overlayTick); subtitleOverlay?.visibility = View.GONE; load(position(), play = player.playWhenReady); return }
                 }
                 chosenSubIndex = i
                 currentSelectedSubId = track.id
@@ -4498,6 +4608,7 @@ class PlayerActivity : Screen() {
         val sizeRow = pillRow(sizes, Settings.subtitleSize(this)) { sizeValue ->
             Settings.setSubtitleSize(this@PlayerActivity, sizeValue)
             view.subtitleView?.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * sizeValue / 100f)
+            applyOverlayStyle()
         }
         syncPanel.addView(sizeRow, LinearLayout.LayoutParams(-1, dp(30)).apply { bottomMargin = dp(10) })
 
@@ -4782,6 +4893,7 @@ class PlayerActivity : Screen() {
         const val SOURCES_REQUEST = 42
         const val ACTION_PIP_TOGGLE = "dev.alder.PIP_TOGGLE"
         const val TICK = 10_000L
+    const val OVERLAY_TICK = 120L // ms between overlay-subtitle refreshes (the 10 s tick is far too coarse for cues)
         const val STABLE_MS = 30_000L // stable this long after a downscale -> try a higher quality again (auto quality)
         const val WATCH_SLICE_MS = 30_000L // watched time is reported to stats every ~30s of playback
         const val RESUME_SLACK = 10_000L // how far apart the saved and fresh resume points may be before it jumps
