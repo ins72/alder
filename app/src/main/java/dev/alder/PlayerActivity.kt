@@ -3123,7 +3123,7 @@ class PlayerActivity : Screen() {
             stream = currentSource?.stream,
             videoHeight = videoHeight,
             videoWidth = videoWidth,
-            audioLanguage = currentSource?.language?.takeUnless { audioChosenByViewer } ?: audio?.language,
+            audioLanguage = currentSource?.audioLanguages?.firstOrNull()?.takeUnless { audioChosenByViewer } ?: audio?.language,
             audioMime = audio?.sampleMimeType,
             audioLabel = audio?.label,
             audioChannels = audio?.channelCount?.takeIf { it > 0 } ?: 0,
@@ -4212,8 +4212,11 @@ class PlayerActivity : Screen() {
         // The language actually playing: an explicitly-picked embedded track, else the current source's dub, else the
         // file's default audio track (so a plain multi-audio file with no dub sources still opens on the right track).
         val activeLang = when {
-            embeddedActive -> embeddedChoices.getOrNull(selectedEmbedded)?.langCode?.let(::langKey)
+            // A dub source is playing: its own language is authoritative. The file's embedded track can be mis-tagged
+            // (a Spanish dub MP4 often carries an "en" track), so only an explicit in-file pick by the viewer overrides it.
+            audioChosenByViewer && embeddedActive -> embeddedChoices.getOrNull(selectedEmbedded)?.langCode?.let(::langKey)
             dubChoices.any { it.isSelected } -> dubChoices.firstOrNull { it.isSelected }?.langCode?.let(::langKey)
+            embeddedActive -> embeddedChoices.getOrNull(selectedEmbedded)?.langCode?.let(::langKey)
             selectedEmbedded in audio.indices -> embeddedChoices.getOrNull(selectedEmbedded)?.langCode?.let(::langKey)
             else -> null
         }
