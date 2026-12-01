@@ -1047,9 +1047,10 @@ class PlayerActivity : Screen() {
                 pendingForegroundAction = { begin(resume) }
                 return
             }
+            // Wait (briefly) for the first subtitle answer so the chosen file is attached from the first frame.
+            // stopWaiting fires begin() the moment subtitles arrive (or SUB_WAIT elapses), so playback starts fast.
+            if (!subsAnswered) { waiting = resume; return }
             beginStarted = true
-            // Start playback at once; do not block the picture on subtitle add-ons. Subtitles attach
-            // when they arrive (see the late-subs path in askSubs), usually well before the wait expires.
             load(resume)
             lastPosition = resume
             prepared = true
@@ -1064,7 +1065,13 @@ class PlayerActivity : Screen() {
         }
         // Still ask for subtitles so they can be attached once they arrive, but never hold the picture for them.
         val waitMs = if (pickedSub?.startsWith("addon:") == true) 3_500L else SUB_WAIT
-        val stopWaiting = Runnable { if (!isDestroyed) { subsAnswered = true } } // playback already started
+        val stopWaiting = Runnable {
+            if (!isDestroyed) {
+                subsAnswered = true
+                // Subtitles are ready (or the wait elapsed): start now so the first frame already carries them.
+                waiting?.let { waiting = null; begin(it) }
+            }
+        }
         main.postDelayed(stopWaiting, waitMs)
         // Asked with the stream's file name and size when they're known, so the addon puts files for that release
         // first. A stream found here (Continue Watching) asks again once it's known; an older answer never replaces a newer one.
@@ -4491,7 +4498,7 @@ class PlayerActivity : Screen() {
         const val HIDE = 5_000L // ms the controls stay up while playing
         const val START_WAIT = 12_000L // ms for a source to show a picture before the next is tried (4K DV from debrid took 6 s)
         const val ADDON_SUB = "addon-subtitle" // the id an addon subtitle file is attached under
-        const val SUB_WAIT = 4_000L // ms the start waits for the addon's subtitles
+        const val SUB_WAIT = 2_500L // ms the start waits for the addon's subtitles (begin fires as soon as they answer)
         const val SUB_RETRIES = 3 // extra tries to fetch addon subtitles after an empty/failed answer
         const val SUB_RETRY_WAIT = 2_000L // ms between addon-subtitle retries
         const val PROBE_RETRIES = 2 // tries to read each source's embedded audio before giving up on it
