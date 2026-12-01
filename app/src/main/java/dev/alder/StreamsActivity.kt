@@ -186,8 +186,8 @@ class StreamsActivity : Screen() {
             if (focus) again.requestFocus()
         }
         background({
-            // TEMP: MovieboxDirect only — no other sources while testing.
-            val own = (listOf(MovieboxDirectAddon())).filter { it.providesStreams }
+            // TEMP: StreamIMDb (HouseAddon) only — no other sources while testing.
+            val own = (listOf(HouseAddon())).filter { it.providesStreams }
             val lentAnswers = lenders.map { lender ->
                 runCatching { (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable } }
             }

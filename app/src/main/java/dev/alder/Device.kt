@@ -17,6 +17,16 @@ class Device internal constructor(val hevc: Boolean, val av1: Boolean, val dolby
         fun of(context: Context): Device = known ?: run {
             val decoders = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
             val types = decoders.flatMap { it.supportedTypes.asList() }.map { it.lowercase() }.toSet()
+            // A decoder is software (slow) when it is Google's OMX.google / c2.android software codec; only a hardware
+            // decoder gives VLC-class smoothness. HEVC must play through hardware: a software HEVC decoder (e.g.
+            // OMX.google.hevc.decoder) decodes in realtime on the CPU and stutters, so treat HEVC as unsupported there
+            // and let the player pick H.264 (hardware) instead — the Android analog of not software-transcoding HEVC.
+            fun hardware(c: android.media.MediaCodecInfo): Boolean {
+                if (android.os.Build.VERSION.SDK_INT >= 29) return c.isHardwareAccelerated
+                val n = c.name.lowercase()
+                return !(n.startsWith("omx.google.") || n.startsWith("c2.android.") || n.contains("software"))
+            }
+            val hevcHw = decoders.any { "video/hevc" in it.supportedTypes && hardware(it) }
             // Dolby Vision means profile 5 at 4K (web releases with no HDR10 base). Having a Dolby Vision decoder isn't
             // enough: the test TV has four and none takes dvhe.05.06, so those files never showed a picture.
             val dv5 = decoders.filter { "video/dolby-vision" in it.supportedTypes }.any { c ->
@@ -32,7 +42,7 @@ class Device internal constructor(val hevc: Boolean, val av1: Boolean, val dolby
                 minOf(modeSize.x, modeSize.y),
                 display.supportedModes.maxOfOrNull { minOf(it.physicalWidth, it.physicalHeight) } ?: 0
             )
-            Device("video/hevc" in types, "video/av01" in types, dv5, hdr, height)
+            Device(hevcHw, "video/av01" in types, dv5, hdr, height)
                 .also { known = it }
         }
     }

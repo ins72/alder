@@ -181,8 +181,8 @@ object StreamsResolver {
         executor.execute {
             if (canceled) return@execute
             val res = runCatching {
-                // TEMP: MovieboxDirect only — no other sources while testing.
-                val own = (listOf(MovieboxDirectAddon())).filter { it.providesStreams }
+                // TEMP: StreamIMDb (HouseAddon) only — no other sources while testing.
+                val own = (listOf(HouseAddon())).filter { it.providesStreams }
                 val lent = lenders.flatMap { lender ->
                     runCatching {
                         (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable }
