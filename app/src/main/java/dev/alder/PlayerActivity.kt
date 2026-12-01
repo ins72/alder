@@ -2312,6 +2312,12 @@ class PlayerActivity : Screen() {
         }
 
         var focusTarget: View? = null
+        // Hoisted so that, once the sheet is laid out, we can scroll the current season chip and
+        // playing episode into view (e.g. Family Guy S20 — don't make the user scroll to it).
+        var seasonScroll: android.widget.HorizontalScrollView? = null
+        var episodeScroll: android.widget.ScrollView? = null
+        var selectedChip: View? = null
+        var currentRow: View? = null
         if (isEpi) {
             // Season chips + full-width episode list: pick a season, then tap an episode to play it.
             val videos = m.videos
@@ -2319,7 +2325,8 @@ class PlayerActivity : Screen() {
             val seasons = videos.map { it.season }.distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
             var selectedSeason = currentVideo!!.season
             val seasonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            val episodeScroll = android.widget.ScrollView(this).apply { isFocusable = false }
+            episodeScroll = android.widget.ScrollView(this).apply { isFocusable = false }
+            val episodeScroll = episodeScroll!!
             fun seasonLabel(s: Int) = if (s > 0) getString(R.string.season_number, s) else getString(R.string.season_specials)
             fun rebuildEpisodes() {
                 episodeScroll.removeAllViews()
@@ -2327,6 +2334,7 @@ class PlayerActivity : Screen() {
                 videos.filter { it.season == selectedSeason }.sortedBy { it.episode }.forEach { v ->
                     val row = episodeRow(v, watched, v.id == videoId, m.background) { playEpisode(v) }
                     list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+                    if (v.id == videoId) currentRow = row
                     if (focusTarget == null && v.id == videoId) focusTarget = row
                 }
                 episodeScroll.addView(list, FrameLayout.LayoutParams(-1, -2))
@@ -2339,10 +2347,12 @@ class PlayerActivity : Screen() {
                     }
                     c.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) }
                     seasonRow.addView(c)
+                    if (s == selectedSeason) selectedChip = c
                     if (focusTarget == null && s == selectedSeason) focusTarget = c
                 }
             }
-            val seasonScroll = android.widget.HorizontalScrollView(this).apply { isFocusable = false; addView(seasonRow) }
+            seasonScroll = android.widget.HorizontalScrollView(this).apply { isFocusable = false; addView(seasonRow) }
+            val seasonScroll = seasonScroll!!
             card.addView(seasonScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             card.addView(episodeScroll, LinearLayout.LayoutParams(-1, 0, 1f))
             rebuildSeasons()
@@ -2400,6 +2410,16 @@ class PlayerActivity : Screen() {
         }
         infoPanel.visibility = View.VISIBLE
         (focusTarget ?: startOver).requestFocus()
+        if (isEpi) {
+            // After layout, centre the current season chip (horizontal) and playing episode (vertical)
+            // so a long-running show opens on where you actually are, not on S1E1.
+            val ss = seasonScroll; val es = episodeScroll
+            val chip = selectedChip; val row = currentRow
+            infoPanel.post {
+                chip?.let { ss?.smoothScrollTo((it.left - (ss.width - it.width) / 2).coerceAtLeast(0), 0) }
+                row?.let { es?.smoothScrollTo(0, (it.top - (es.height - it.height) / 2).coerceAtLeast(0)) }
+            }
+        }
     }
 
     /** One episode row in the Info browser: thumbnail, "E<n> title", released/runtime, watched/current marks. */
