@@ -2317,14 +2317,14 @@ class MainActivity : Screen() {
                 }
             }
         }
-        background({ Stremio.savedAddons(key) }, cacheReads) { r -> if (builtFrom == null) r.getOrNull()?.let(::build) }
+        background({ Stremio.savedAddons(key) }, cacheReads) { r -> if (builtFrom == null) r.getOrNull()?.let { build(Stremio.builtins + it) } }
         var addonRequest = 0
         fun checkAddons() {
             val request = ++addonRequest
             background({ Stremio.addons(key, refresh = true) }) { r ->
                 if (g == generation && request == addonRequest) r.fold({
                     catalogStatus("add-ons", null)
-                    build(it)
+                    build(Stremio.builtins + it)
                 }) {
                     if (builtFrom == null && p != Page.HOME) failedToLoad(it)
                     else {
