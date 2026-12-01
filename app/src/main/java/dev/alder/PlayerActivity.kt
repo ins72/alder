@@ -588,7 +588,10 @@ class PlayerActivity : Screen() {
         // waits before it is skipped, so a slow-but-alive 4K start is not killed; a source with no data at all still
         // moves on at the first deadline.
         val buffered = player.totalBufferedDuration
-        if (buffered > START_PROGRESS_MS && buffered >= lastStartBuffered && startWaitCount < START_MAX_RETRIES) {
+        // Only extend while the buffer is still filling toward a first frame. A source that already has a big buffer
+        // (>=10s) but still shows no picture is not slow-but-alive — it will not render, so move on at the first deadline
+        // instead of hanging ~20s on a full buffer that never produces a frame.
+        if (buffered > START_PROGRESS_MS && buffered < 10_000 && buffered >= lastStartBuffered && startWaitCount < START_MAX_RETRIES) {
             lastStartBuffered = buffered
             startWaitCount++
             android.util.Log.i("Alder", "source ${at + 1} slow but buffering (${buffered}ms), extending start wait $startWaitCount/${START_MAX_RETRIES}")
