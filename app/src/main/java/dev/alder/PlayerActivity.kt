@@ -2307,11 +2307,21 @@ class PlayerActivity : Screen() {
             headText.addView(text(epLabel + seasonPart, BODY, bold = true).marginTop(4))
             if (!v.title.isNullOrBlank()) headText.addView(text(v.title, SMALL, color = TEXT_2).marginTop(2))
         }
-        val facts = listOfNotNull(m?.year, m?.runtime, m?.genres?.joinToString(" · ")?.ifEmpty { null },
-            m?.rating?.let { "★ $it" }, m?.certification).joinToString("  ·  ")
-        if (facts.isNotBlank()) headText.addView(text(facts, SMALL, color = TEXT_2).marginTop(6))
+        // Facts split over a few short lines so they never run off the side of the narrow panel.
+        val factLines = listOfNotNull(
+            listOfNotNull(m?.year, m?.runtime).joinToString("  ·  ").ifEmpty { null },
+            m?.genres?.joinToString("  ·  ")?.ifEmpty { null },
+            listOfNotNull(m?.rating?.let { "★ $it" }, m?.certification).joinToString("  ·  ").ifEmpty { null },
+        )
+        factLines.forEach { line -> headText.addView(text(line, SMALL, color = TEXT_2).marginTop(2)) }
         header.addView(headText, LinearLayout.LayoutParams(0, -2, 1f))
         card.addView(header)
+
+        // Synopsis: the current episode's overview for a TV show (when it has one), else the title's description.
+        val desc = (if (isEpi) currentVideo?.overview else null)?.takeIf { it.isNotBlank() } ?: m?.description
+        if (!desc.isNullOrBlank()) {
+            card.addView(text(desc, SMALL, color = TEXT_2).apply { maxLines = Int.MAX_VALUE }.marginTop(10))
+        }
 
         var focusTarget: View? = null
         if (isEpi) {
@@ -2351,11 +2361,8 @@ class PlayerActivity : Screen() {
             if (focusTarget == null) focusTarget = seasonSpinner
             rebuildEpisodes()
         } else {
-            // Movie: scrollable synopsis + cast.
+            // Movie: scrollable cast (the synopsis is shown above the fold).
             val right = column(Gravity.START)
-            m?.description?.takeIf { it.isNotBlank() }?.let { d ->
-                right.addView(text(d, SMALL, color = TEXT_2).marginTop(12).apply { maxLines = Int.MAX_VALUE })
-            }
             val castNames = m?.castMembers?.map { it.name }.orEmpty()
             if (castNames.isNotEmpty()) {
                 val castRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
