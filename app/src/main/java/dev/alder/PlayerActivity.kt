@@ -2385,7 +2385,8 @@ class PlayerActivity : Screen() {
         actions.addView(fullDetails)
         card.addView(actions)
 
-        val cardWidth = if (Handheld.isHandheld(this)) resources.displayMetrics.widthPixels - dp(32) else dp(680)
+        // Width like the reference: 80% of the screen at most, capped so it never gets too wide on a big display.
+        val cardWidth = minOf((resources.displayMetrics.widthPixels * 0.8).toInt(), dp(620))
         val cardHeight = (resources.displayMetrics.heightPixels * 0.82).toInt()
         infoPanel.addView(withClose(card) { dismissInfo() },
             FrameLayout.LayoutParams(cardWidth, cardHeight, Gravity.CENTER))
