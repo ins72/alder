@@ -176,7 +176,9 @@ object StreamsResolver {
         executor.execute {
             if (canceled) return@execute
             val res = runCatching {
-                val own = (listOf(HouseAddon(), MovieboxDirectAddon(), MovieboxAddon()) + Stremio.addons(key)).filter { it.providesStreams }
+                // Prefer MovieboxDirect (host-direct, fastest); the Moviebox API and the Stremio base are fallbacks
+                // used only for languages Direct didn't return. Rank is stable, so Direct's streams lead for ties.
+                val own = (listOf(MovieboxDirectAddon(), MovieboxAddon(), HouseAddon()) + Stremio.addons(key)).filter { it.providesStreams }
                 val lent = lenders.flatMap { lender ->
                     runCatching {
                         (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable }
