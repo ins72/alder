@@ -2275,17 +2275,8 @@ class PlayerActivity : Screen() {
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
 
-        // Header: poster + name / current-episode / facts.
+        // Header: logo / name + facts, spanning the full modal width (no poster).
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val posterUrl = m?.poster ?: intent.getStringExtra("poster")
-        val narrow = resources.displayMetrics.widthPixels < dp(300)
-        val posterW = if (narrow) dp(84) else dp(110)
-        val posterH = if (narrow) dp(126) else dp(165)
-        if (!posterUrl.isNullOrBlank()) {
-            val poster = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }
-            Images.load(posterUrl, poster, posterW, orElse = m?.background)
-            header.addView(poster, LinearLayout.LayoutParams(posterW, posterH).apply { marginEnd = dp(14) })
-        }
         val headText = column(Gravity.START)
         // The title's logo artwork (wordmark) when the add-on provides one, like the reference; else the plain name.
         val logoUrl = m?.logo
@@ -2305,7 +2296,7 @@ class PlayerActivity : Screen() {
             listOfNotNull(m?.genres?.joinToString("  ·  ")?.ifEmpty { null }, m?.certification).joinToString("  ·  ").ifEmpty { null },
         )
         factLines.forEach { line -> headText.addView(text(line, SMALL, color = TEXT_2).marginTop(2)) }
-        header.addView(headText, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(headText, LinearLayout.LayoutParams(-1, -2))
         card.addView(header)
 
         // Synopsis: the current episode's overview for a TV show (when it has one), else the title's description.
