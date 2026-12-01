@@ -1974,9 +1974,12 @@ class PlayerActivity : Screen() {
             val end = parseStamp(stamp.second) ?: continue
             val body = lines.drop(ti + 1).joinToString("\n").trim()
             if (body.isEmpty()) continue
-            // Render the markup the way the ExoPlayer SubtitleView does (<i>, <b>, <font>), and drop ASS override
-            // blocks like {\an8} that would otherwise show as literal text.
-            val styled = android.text.Html.fromHtml(body.replace(Regex("""\{[^}]*\}"""), ""), android.text.Html.FROM_HTML_MODE_LEGACY)
+            // Render real markup (<i>, <b>, <font>) like the ExoPlayer SubtitleView, and drop ASS override blocks
+            // like {\an8}. Only touch lines that actually contain a tag — running plain text (with a stray & or <)
+            // through the HTML parser is what garbled it.
+            val cleaned = body.replace(Regex("""\{[^}]*\}"""), "")
+            val styled = if (cleaned.contains('<'))
+                android.text.Html.fromHtml(cleaned, android.text.Html.FROM_HTML_MODE_LEGACY) else cleaned
             out.add(OverlayCue(start, end, styled))
         }
         return out

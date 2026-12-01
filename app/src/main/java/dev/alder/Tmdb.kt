@@ -19,7 +19,8 @@ object Tmdb {
     /** Full synopsis from TMDB, for when a meta add-on (e.g. Cinemeta) ships a truncated description. */
     fun overview(imdbId: String, type: String): String? {
         if (!imdbId.startsWith("tt")) return null
-        overviewCache[imdbId]?.let { return it }
+        val cacheKey = "$imdbId:$language"
+        overviewCache[cacheKey]?.let { return it }
         return runCatching {
             val findUrl = "$BASE/find/$imdbId?api_key=$KEY&external_source=imdb_id"
             val findJson = JSONObject(Http.get(findUrl, keep = true))
@@ -31,9 +32,9 @@ object Tmdb {
                 ?: return null
             val tmdbId = target.optInt("id").takeIf { it > 0 } ?: return null
             val mediaType = if (target.has("title")) "movie" else "tv"
-            val detailsUrl = "$BASE/$mediaType/$tmdbId?api_key=$KEY"
+            val detailsUrl = "$BASE/$mediaType/$tmdbId?api_key=$KEY&language=$language"
             JSONObject(Http.get(detailsUrl, keep = true)).text("overview")?.takeIf { it.isNotBlank() }
-        }.getOrNull()?.also { overviewCache[imdbId] = it }
+        }.getOrNull()?.also { overviewCache[cacheKey] = it }
     }
 
     fun cast(imdbId: String, type: String): List<CastMember> {
@@ -149,7 +150,14 @@ object Tmdb {
         get() = runCatching {
             AppContextHolder.context?.let { Settings.audioLanguageExplicit(it) }?.takeIf { it.isNotBlank() }
         }.getOrNull()
-    private val language get() = chosenLanguage ?: java.util.Locale.getDefault().toLanguageTag()
+    // TMDB only distinguishes a handful of languages by region; an unknown tag like "nl-BE" makes it answer in
+    // English, so collapse to the base code ("nl") unless the base is one TMDB actually splits by region.
+    private val regionSplit = setOf("pt", "zh", "es", "en", "fr", "ar")
+    private fun tmdbTag(tag: String): String {
+        val base = tag.substringBefore('-')
+        return if (tag.contains('-') && base in regionSplit) tag else base
+    }
+    private val language get() = tmdbTag(chosenLanguage ?: java.util.Locale.getDefault().toLanguageTag())
     /** The TV's country, for "On Netflix" (streaming services differ by country); TMDB is told nothing else. */
     val region: String get() = java.util.Locale.getDefault().country.ifEmpty { "US" }
 
