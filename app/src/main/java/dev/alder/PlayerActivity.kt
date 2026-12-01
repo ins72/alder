@@ -2361,7 +2361,9 @@ class PlayerActivity : Screen() {
         }
 
         // Actions: Start over (restart this title) and Full details (explicit opt-in to the full page).
-        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; marginTop(14) }
+        // Wrapped in a HorizontalScrollView so the focused button's grow() stops here (like the season chips)
+        // and can't disable clipping up to the screen and draw outside the modal.
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val startOver = pill(getString(R.string.action_start_over)).apply {
             setOnClickListener { player.seekTo(0); player.play(); dismissInfo() }
         }
@@ -2379,7 +2381,11 @@ class PlayerActivity : Screen() {
         actions.addView(startOver)
         fullDetails.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
         actions.addView(fullDetails)
-        card.addView(actions)
+        val actionsScroll = android.widget.HorizontalScrollView(this).apply {
+            isFocusable = false; fillViewport = true
+            addView(actions, FrameLayout.LayoutParams(-1, -2))
+        }
+        card.addView(actionsScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
 
         // Dock to the right edge as a full-height side sheet, leaving the video visible on the left.
         val cardWidth = minOf((resources.displayMetrics.widthPixels * 0.7).toInt(), dp(480))
