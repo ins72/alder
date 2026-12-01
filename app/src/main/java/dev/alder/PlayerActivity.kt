@@ -2318,9 +2318,13 @@ class PlayerActivity : Screen() {
         card.addView(header)
 
         // Synopsis: the current episode's overview for a TV show (when it has one), else the title's description.
+        // Capped relative to the screen and scrollable when long, so the season/episode list keeps its height.
         val desc = (if (isEpi) currentVideo?.overview else null)?.takeIf { it.isNotBlank() } ?: m?.description
         if (!desc.isNullOrBlank()) {
-            card.addView(text(desc, SMALL, color = TEXT_2).apply { maxLines = Int.MAX_VALUE }.marginTop(10))
+            val descCap = (resources.displayMetrics.heightPixels * 0.20).toInt()
+            val descScroll = MaxHeightScrollView(this, descCap).apply { isFocusable = false }
+            descScroll.addView(text(desc, SMALL, color = TEXT_2).apply { maxLines = Int.MAX_VALUE })
+            card.addView(descScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
         }
 
         var focusTarget: View? = null
@@ -4871,4 +4875,11 @@ internal fun resizeModeFor(fit: String) = when (fit) {
 internal fun bufferBytesFor(maxHeap: Long): Int? {
     val mb = 1024L * 1024
     return (maxHeap - 250 * mb).coerceAtMost(200 * mb).takeIf { it > DefaultLoadControl.DEFAULT_VIDEO_BUFFER_SIZE }?.toInt()
+}
+
+/** A ScrollView that wraps its content but never grows taller than [maxHeight] (scrolls beyond it). */
+private class MaxHeightScrollView(context: Context, private val maxHeight: Int) : android.widget.ScrollView(context) {
+    override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+        super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST))
+    }
 }
