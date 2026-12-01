@@ -176,7 +176,7 @@ object StreamsResolver {
         executor.execute {
             if (canceled) return@execute
             val res = runCatching {
-                val own = (listOf(HouseAddon(), MovieboxDirectAddon()) + Stremio.addons(key)).filter { it.providesStreams }
+                val own = (listOf(HouseAddon(), MovieboxAddon()) + Stremio.addons(key)).filter { it.providesStreams }
                 val lent = lenders.flatMap { lender ->
                     runCatching {
                         (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable }
@@ -253,6 +253,12 @@ object StreamsResolver {
                     mainHandler.post {
                         if (canceled) return@post
                         answers[i] = streamsResult.getOrNull()?.playable.orEmpty()
+                        // The dub carrier answered after playback already started on the untagged base: hand its
+                        // streams to the player now so the Audio tab can list every language (onReady appends them).
+                        if (started && addon is MovieboxAddon) {
+                            val late = rank(context, readyStreams(answers, true).filter(eligible), videoId, metaId, maxHeight)
+                            if (late.isNotEmpty()) onReady(late.map { PlaybackSource(it) })
+                        }
                         if (answers.all { it != null }) {
                             tryStart(allowGaps = true)
                         } else {
@@ -266,8 +272,10 @@ object StreamsResolver {
                                 // the one carrying the film's dubs and 1080p ladder, and it is slower than the others.
                                 // Starting on the fast add-on's untagged streams first froze the player's audio menu on
                                 // "English + Italian" and hid every dub. A hard cap still starts if a built-in hangs.
+                                // Wait for MovieboxDirect (the dub carrier) specifically: HouseAddon's base is untagged,
+                                // so starting on it alone froze the Audio tab on one language. A hard cap still starts.
                                 val brandPending = addons.withIndex().any { (i, a) ->
-                                    (a is HouseAddon || a is MovieboxDirectAddon) && answers[i] == null
+                                    a is MovieboxAddon && answers[i] == null
                                 }
                                 mainHandler.postDelayed({ tryStart(allowGaps = true) }, if (brandPending) 3_000L else 800L)
                             }

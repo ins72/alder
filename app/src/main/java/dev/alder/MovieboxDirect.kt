@@ -81,9 +81,11 @@ object MovieboxDirect {
     }
 
     // ── Search Moviebox by title → ALL subject IDs (one per language/dub family member) ──
-    private fun movieboxSubjectIds(context: Context, name: String, year: Int?, identity: ClientIdentity): List<String> {
+    // Returns (subjectId, languageCode?) so each member's dub language tags its streams; without it every stream
+    // looked like the untagged original and the Audio tab could only ever show one language.
+    private fun movieboxSubjectIds(context: Context, name: String, year: Int?, identity: ClientIdentity): List<Pair<String, String?>> {
         val wanted = compactTitle(name)
-        val out = mutableListOf<String>()
+        val out = mutableListOf<Pair<String, String?>>()
         val seen = mutableSetOf<String>()
         val queries = LinkedHashSet<String>()
         queries.add(name)
@@ -102,7 +104,7 @@ object MovieboxDirect {
                     val id = subject.optString("subjectId", "")
                         ?: subject.optString("id", "")
                         ?: subject.optLong("id").let { if (it > 0) it.toString() else null }
-                    if (id != null && seen.add(id)) out.add(id)
+                    if (id != null && seen.add(id)) out.add(id to langCodeOf(subject))
                 }
             }
             // prefix match with year agreement
@@ -117,11 +119,19 @@ object MovieboxDirect {
                     val id = subject.optString("subjectId", "")
                         ?: subject.optString("id", "")
                         ?: subject.optLong("id").let { if (it > 0) it.toString() else null }
-                    if (id != null && seen.add(id)) out.add(id)
+                    if (id != null && seen.add(id)) out.add(id to langCodeOf(subject))
                 }
             }
         }
         return out
+    }
+
+    // A search subject's dub language, as a two-letter code (null for the untagged original / unknown).
+    private fun langCodeOf(subject: org.json.JSONObject): String? {
+        val raw = subject.optString("lanName").takeIf { it.isNotEmpty() }
+            ?: subject.optString("language").takeIf { it.isNotEmpty() }
+            ?: subject.optString("label").takeIf { it.isNotEmpty() }
+        return raw?.let { Languages.code(it) }
     }
 
     // ── Crypto constants (ported from moviebox-tui crypto.rs) ─────────────────────
@@ -688,7 +698,7 @@ object MovieboxDirect {
         android.util.Log.i("AlderMovieboxDirect", "subjectIds=$subjectIds")
 
         // Play-info + resources + detectors for every family member (each language/dub)
-        for (subjectId in subjectIds) {
+        for ((subjectId, memberLang) in subjectIds) {
             android.util.Log.i("AlderMovieboxDirect", "processing subjectId=$subjectId")
 
             // Play-info streams (ported from moviebox_play_info_json_to_releases)
@@ -742,7 +752,7 @@ object MovieboxDirect {
 
                         for (res in resList) {
                             val resLabel = "${res}p"
-                            val lang = languageOfJSONObject(stream)
+                            val lang = Languages.code(languageOfJSONObject(stream)) ?: memberLang
                             val langName = lang?.let { Languages.name(it) } ?: ""
                             val filename = if (playInfoSe > 0 && playInfoEp > 0) {
                                 "$titlePrefix S${String.format("%02d", playInfoSe)}E${String.format("%02d", playInfoEp)} $resLabel $codec"
@@ -791,7 +801,7 @@ object MovieboxDirect {
                         val filename = releaseItem.optString("fileName", releaseItem.optString("title", "Unknown Release"))
                         val height = heightOfJSONObject(releaseItem)
                         val codec = codecOfJSONObject(releaseItem)
-                        val lang = languageOfJSONObject(releaseItem)
+                        val lang = Languages.code(languageOfJSONObject(releaseItem)) ?: memberLang
                         val sizeBytes = sizeOfJSONObject(releaseItem)
                         val se = item.optInt("se", 0)
                         val ep = item.optInt("ep", 0)
@@ -858,7 +868,7 @@ object MovieboxDirect {
                             val filename = item.optString("fileName", item.optString("title", detailsTitle))
                             val height = heightOfJSONObject(item)
                             val codec = codecOfJSONObject(item)
-                            val lang = languageOfJSONObject(item)
+                            val lang = Languages.code(languageOfJSONObject(item)) ?: memberLang
                             val sizeBytes = sizeOfJSONObject(item)
                             val descriptionParts = mutableListOf<String>()
                             if (height != null) descriptionParts.add("${height}p")
@@ -907,7 +917,7 @@ object MovieboxDirect {
         }
 
         // Search Moviebox by title → subjectId (use first family member for subtitles)
-        val subjectId = movieboxSubjectIds(context, title, null, identity).firstOrNull()
+        val subjectId = movieboxSubjectIds(context, title, null, identity).firstOrNull()?.first
         if (subjectId == null) {
             android.util.Log.w("AlderMovieboxDirect", "moviebox subject not found for $title (subtitles)")
             return emptyList()

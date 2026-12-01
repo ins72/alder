@@ -742,7 +742,7 @@ class HouseAddon : Addon(
         val base = super.streams(type, videoId, allowTorrents)
         return Addon.Streams(
             base.playable.map {
-                Stream(internalSourceName(), it.description, it.url, it.headers, it.size, it.filename, it.bingeGroup, it.torrent)
+                Stream(internalSourceName(), it.description, it.url, it.headers, it.size, it.filename, it.bingeGroup, it.torrent, it.audioLanguages)
             },
             base.torrents,
             base.links,

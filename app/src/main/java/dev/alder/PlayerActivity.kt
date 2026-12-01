@@ -463,6 +463,10 @@ class PlayerActivity : Screen() {
     private val currentSource get() = sources.getOrNull(at)
     private var resolvingStreams: Cancellable? = null
     private var failureWhileFindingSources: Failure? = null
+    // The options sheet is open on [optionsTab]; late-arriving dub sources rebuild it so the Audio tab isn't stuck
+    // on the first (untagged) add-on's list (see the onReady/acceptSources appends).
+    private var optionsOpen = false
+    private var optionsTab = 0
     private lateinit var backdropArt: ImageView
     private lateinit var backdropShade: FrameLayout
     @Volatile private var at = 0 // the source playing
@@ -1136,6 +1140,7 @@ class PlayerActivity : Screen() {
                 if (isFinishing || isDestroyed) return
                 if (sources.isNotEmpty()) {
                     sources = sources + best.filterNot(sources::contains)
+                    if (optionsOpen) openOptions(optionsTab) // late dubs arrived: refresh the Audio tab's language list
                     failureWhileFindingSources?.let { reason ->
                         failureWhileFindingSources = null
                         next(reason)
@@ -1157,7 +1162,7 @@ class PlayerActivity : Screen() {
                 type = type,
                 videoId = videoId,
                 metaId = metaId,
-                title = meta?.name,
+                title = meta?.name?.takeIf { it.isNotBlank() } ?: intent.getStringExtra("name"),
                 authKey = key,
                 maxHeight = intent.getIntExtra("maxHeight", 0),
                 onPreferredReady = ::acceptSources,
@@ -1166,6 +1171,7 @@ class PlayerActivity : Screen() {
                     if (isFinishing || isDestroyed) return@resolve
                     if (sources.isNotEmpty()) {
                         sources = sources + best.filterNot(sources::contains)
+                        if (optionsOpen) openOptions(optionsTab) // late dubs arrived: refresh the Audio tab's language list
                         failureWhileFindingSources?.let { reason ->
                             failureWhileFindingSources = null
                             next(reason)
@@ -3595,6 +3601,8 @@ class PlayerActivity : Screen() {
         hideControls(force = true)
         controls.visibility = View.GONE
         options.removeAllViews()
+        optionsOpen = true
+        optionsTab = startTab
 
         val sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -4557,6 +4565,7 @@ class PlayerActivity : Screen() {
 
     private fun closeOptions() {
         refreshOptionsSubtitles = null
+        optionsOpen = false
         options.visibility = View.GONE
         showControls(audioButton)
     }

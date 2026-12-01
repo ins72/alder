@@ -36,6 +36,9 @@ class StreamsActivity : Screen() {
     private var audio: String? = null
     private var audioOpened = false // the first list opens on the profile's language (Dubbed releases: My language first)
     private var stopped = false
+    // Every playable source this page resolved, so tapping one row still hands the player the full set (all dubs,
+    // the quality ladder) rather than a single source — the Audio tab's language list is built from what it receives.
+    private var playableStreams: List<Stream> = emptyList()
 
     override fun onStart() {
         super.onStart()
@@ -265,6 +268,7 @@ class StreamsActivity : Screen() {
                 providers = available.toMap()
                 val ranked = rank(available.map { it.first }, videoId)
                 eligible = ranked.filter(::wanted)
+                playableStreams = eligible
                 ordered = eligible + ranked.filterNot(::wanted)
                 showLanguages(ordered) { drawRows(focusList = false) }
                 drawRows(focusList = true)
@@ -425,7 +429,9 @@ class StreamsActivity : Screen() {
             }
             alpha = if (s.height in 1..719) 0.48f else 1f
             setOnClickListener {
-                val chosen = JSONArray(listOf(s.toJson())).toString()
+                // Hand the player the chosen source first, then every other playable source, so its Audio tab can
+                // list all dub languages and downshift through the quality ladder (a single source showed none).
+                val chosen = JSONArray((listOf(s) + playableStreams.filter { it !== s }).map { it.toJson() }).toString()
                 // Opened from the player (Change stream): it's still there, paused, and plays this from the same second.
                 if (intent.getBooleanExtra("fromPlayer", false)) {
                     setResult(RESULT_OK, Intent().putExtra("sources", chosen))
