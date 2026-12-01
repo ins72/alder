@@ -2286,7 +2286,18 @@ class PlayerActivity : Screen() {
             }, LinearLayout.LayoutParams(dp(110), dp(165)).apply { marginEnd = dp(14) })
         }
         val headText = column(Gravity.START)
-        headText.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        // The title's logo artwork (wordmark) when the add-on provides one, like the reference; else the plain name.
+        val logoUrl = m?.logo
+        if (!logoUrl.isNullOrBlank()) {
+            val logoView = android.widget.ImageView(this).apply {
+                adjustViewBounds = true
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            }
+            Images.load(logoUrl, logoView, dp(360), orElse = m.background)
+            headText.addView(logoView, LinearLayout.LayoutParams(-2, dp(64)))
+        } else {
+            headText.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        }
         if (isEpi) {
             val v = currentVideo!!
             val seasonCount = m.videos.map { it.season }.filter { it > 0 }.distinct().size
@@ -2315,7 +2326,7 @@ class PlayerActivity : Screen() {
                 episodeScroll.removeAllViews()
                 val list = column(Gravity.START)
                 videos.filter { it.season == selectedSeason }.sortedBy { it.episode }.forEach { v ->
-                    val row = episodeRow(v, watched, v.id == videoId) { playEpisode(v) }
+                    val row = episodeRow(v, watched, v.id == videoId, m.background) { playEpisode(v) }
                     list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
                     if (focusTarget == null && v.id == videoId) focusTarget = row
                 }
@@ -2387,23 +2398,20 @@ class PlayerActivity : Screen() {
     }
 
     /** One episode row in the Info browser: thumbnail, "E<n> title", released/runtime, watched/current marks. */
-    private fun episodeRow(v: Video, watched: Set<String>, current: Boolean, onClick: () -> Unit): View {
+    private fun episodeRow(v: Video, watched: Set<String>, current: Boolean, background: String?, onClick: () -> Unit): View {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             isFocusable = true
             setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnClickListener { onClick() }
         }
-        if (!v.thumbnail.isNullOrBlank()) {
-            row.addView(android.widget.ImageView(this).apply {
-                setImageURI(android.net.Uri.parse(v.thumbnail))
-                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-            }, LinearLayout.LayoutParams(dp(96), dp(54)).apply { marginEnd = dp(12) })
-        }
+        val thumb = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }
+        Images.load(v.thumbnail, thumb, dp(96), orElse = background)
+        row.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(54)).apply { marginEnd = dp(12) })
         val col = column(Gravity.START)
         val mark = when { current -> "▶ "; v.id in watched -> "✓ "; else -> "" }
         col.addView(text(mark + "E${v.episode}  ${v.title}", SMALL, bold = current).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-        val sub = listOfNotNull(v.released, v.runtime).joinToString("  ·  ")
+        val sub = listOfNotNull(episodeDate(v.released), v.runtime).joinToString("  ·  ")
         if (sub.isNotBlank()) col.addView(text(sub, SMALL, color = TEXT_2).marginTop(2))
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         return row
