@@ -272,9 +272,11 @@ object StreamsResolver {
                     mainHandler.post {
                         if (canceled) return@post
                         answers[i] = streamsResult.getOrNull()?.playable.orEmpty()
-                        // The dub carrier answered after playback already started on the untagged base: hand its
-                        // streams to the player now so the Audio tab can list every language (onReady appends them).
-                        if (started && (addon is MovieboxDirectAddon || addon is MovieboxAddon)) {
+                        // Any add-on that answers after playback already started (on the untagged base or a
+                        // preferred dub): hand its streams to the player now so the Audio tab lists every
+                        // language as soon as that add-on responds, instead of waiting for the slowest add-on
+                        // to finish. The player de-dupes and only refreshes the open options panel — no reload.
+                        if (started) {
                             rebuildPriority()
                             val late = rank(context, readyStreams(answers, true).filter(eligible), videoId, metaId, maxHeight, priority = ::priorityOf)
                             if (late.isNotEmpty()) onReady(late.map { PlaybackSource(it) })
