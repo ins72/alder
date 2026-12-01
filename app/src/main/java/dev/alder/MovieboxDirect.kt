@@ -364,7 +364,6 @@ object MovieboxDirect {
             "User-Agent" to identity.userAgent,
             "Accept" to accept,
             "Content-Type" to contentType,
-            "Connection" to "keep-alive",
             "x-client-token" to clientToken,
             "x-tr-signature" to signature,
             "x-client-build" to buildTag,
@@ -411,7 +410,7 @@ object MovieboxDirect {
         session.uid?.let { prefs.putString(PREF_UID, it) }
         session.exp?.let { prefs.putLong(PREF_EXP, it) }
         prefs.putLong(PREF_CREATED, session.createdAt)
-        prefs.apply()
+        prefs.commit()
     }
 
     private fun clearSession(context: Context) {
@@ -534,11 +533,11 @@ object MovieboxDirect {
         val (respText, _) = requestHosts(
             context, "POST", "/wefeed-mobile-bff/user-api/visitor-login", body, null, identity
         )
-        val json = org.json.JSONObject(respText)
+        val json = parseResponse(respText)
         val token = json.optString("token", "")
         if (token.isBlank()) throw HttpError(0) // missing token
-        val uid = json.optString("uid", null).takeIf { it.isNotBlank() }
-            ?: json.optString("userId", null).takeIf { it.isNotBlank() }
+        val uid = json.optString("uid", "").takeIf { it.isNotBlank() }
+            ?: json.optString("userId", "").takeIf { it.isNotBlank() }
         val session = Session(token, uid, null, System.currentTimeMillis() / 1000)
         saveSession(context, session)
         return token
@@ -797,7 +796,7 @@ object MovieboxDirect {
                 }
                 android.util.Log.i("AlderMovieboxDirect", "play-info streams for $subjectId: ${out.size}")
             } catch (e: Exception) {
-                android.util.Log.w("AlderMovieboxDirect", "play-info failed for $subjectId: ${e.message}")
+                android.util.Log.w("AlderMovieboxDirect", "play-info failed for $subjectId: ${e.javaClass.simpleName}: ${e.message}")
             }
 
             // Resource listing streams (ported from moviebox_resource_json_to_releases)
@@ -838,7 +837,7 @@ object MovieboxDirect {
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.w("AlderMovieboxDirect", "resources failed for $subjectId: ${e.message}")
+                android.util.Log.w("AlderMovieboxDirect", "resources failed for $subjectId: ${e.javaClass.simpleName}: ${e.message}")
             }
 
             // ResourceDetectors from details API (ported from moviebox_detector_json_to_releases)
@@ -904,7 +903,7 @@ object MovieboxDirect {
                     }
                 }
             } catch (e: Exception) {
-                android.util.Log.w("AlderMovieboxDirect", "detectors failed for $subjectId: ${e.message}")
+                android.util.Log.w("AlderMovieboxDirect", "detectors failed for $subjectId: ${e.javaClass.simpleName}: ${e.message}")
             }
         }
 
