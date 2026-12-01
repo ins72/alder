@@ -2266,53 +2266,92 @@ class PlayerActivity : Screen() {
         infoPanel.setBackgroundColor(0x99000000.toInt()) // dim the video a little; it keeps playing behind the card
         val m = meta
         val name = m?.name?.takeIf { it.isNotBlank() } ?: intent.getStringExtra("name").orEmpty()
+        val currentVideo = m?.videos?.firstOrNull { it.id == videoId }
+        val isEpi = episodic && m != null && currentVideo != null
 
         val card = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             background = videoGlass(16)
             setPadding(dp(18), dp(18), dp(18), dp(18))
         }
-        // Poster on the left (hidden on very narrow screens so the text has room).
+
+        // Header: poster + name / current-episode / facts.
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val posterUrl = m?.poster ?: intent.getStringExtra("poster")
         val narrow = resources.displayMetrics.widthPixels < dp(360)
         if (!posterUrl.isNullOrBlank() && !narrow) {
-            card.addView(android.widget.ImageView(this).apply {
+            header.addView(android.widget.ImageView(this).apply {
                 setImageURI(android.net.Uri.parse(posterUrl))
                 scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-            }, LinearLayout.LayoutParams(dp(140), dp(210)).apply { marginEnd = dp(16) })
+            }, LinearLayout.LayoutParams(dp(110), dp(165)).apply { marginEnd = dp(14) })
         }
-
-        val right = column(Gravity.START)
-        right.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-        // TV shows: the current episode's season/episode, title and per-episode synopsis, plus the season count.
-        val currentVideo = m?.videos?.firstOrNull { it.id == videoId }
-        val isEpi = episodic && currentVideo != null
+        val headText = column(Gravity.START)
+        headText.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
         if (isEpi) {
             val v = currentVideo!!
             val seasonCount = m.videos.map { it.season }.filter { it > 0 }.distinct().size
             val epLabel = episodeNumber(v.season, v.episode) ?: "S${v.season} E${v.episode}"
             val seasonPart = if (seasonCount > 1) "  ·  ${seasonCount}${getString(R.string.seasons_count_suffix)}" else ""
-            right.addView(text(epLabel + seasonPart, BODY, bold = true).marginTop(6))
-            if (!v.title.isNullOrBlank()) right.addView(text(v.title, SMALL, color = TEXT_2).marginTop(2))
+            headText.addView(text(epLabel + seasonPart, BODY, bold = true).marginTop(4))
+            if (!v.title.isNullOrBlank()) headText.addView(text(v.title, SMALL, color = TEXT_2).marginTop(2))
         }
         val facts = listOfNotNull(m?.year, m?.runtime, m?.genres?.joinToString(" · ")?.ifEmpty { null },
             m?.rating?.let { "★ $it" }, m?.certification).joinToString("  ·  ")
-        if (facts.isNotBlank()) right.addView(text(facts, SMALL, color = TEXT_2).marginTop(6))
-        val desc = (if (isEpi) currentVideo?.overview else null)?.takeIf { it.isNotBlank() } ?: m?.description
-        desc?.takeIf { it.isNotBlank() }?.let { d ->
-            right.addView(text(d, SMALL, color = TEXT_2).marginTop(12).apply {
-                maxLines = Int.MAX_VALUE
-            })
+        if (facts.isNotBlank()) headText.addView(text(facts, SMALL, color = TEXT_2).marginTop(6))
+        header.addView(headText, LinearLayout.LayoutParams(0, -2, 1f))
+        card.addView(header)
+
+        var focusTarget: View? = null
+        if (isEpi) {
+            // Season bar + episode list, like the reference: pick a season, then tap an episode to play it.
+            val videos = m.videos
+            val watched = Library.watched(item, videos)
+            val seasons = videos.map { it.season }.distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
+            var selectedSeason = currentVideo!!.season
+            val seasonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; marginTop(12) }
+            val episodeScroll = android.widget.ScrollView(this).apply { isFocusable = false }
+            fun seasonLabel(s: Int) = if (s > 0) getString(R.string.season_number, s) else getString(R.string.season_specials)
+            fun rebuildEpisodes() {
+                episodeScroll.removeAllViews()
+                val list = column(Gravity.START)
+                videos.filter { it.season == selectedSeason }.sortedBy { it.episode }.forEach { v ->
+                    val row = episodeRow(v, watched, v.id == videoId) { playEpisode(v) }
+                    list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
+                    if (focusTarget == null && v.id == videoId) focusTarget = row
+                }
+                episodeScroll.addView(list)
+            }
+            fun rebuildSeasons() {
+                seasonRow.removeAllViews()
+                seasons.forEach { s ->
+                    val c = chip(seasonLabel(s), selected = s == selectedSeason).apply {
+                        setOnClickListener { selectedSeason = s; rebuildSeasons(); rebuildEpisodes() }
+                    }
+                    c.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) }
+                    seasonRow.addView(c)
+                    if (focusTarget == null && s == selectedSeason) focusTarget = c
+                }
+            }
+            val seasonScroll = android.widget.HorizontalScrollView(this).apply { isFocusable = false; addView(seasonRow) }
+            card.addView(seasonScroll)
+            card.addView(episodeScroll, LinearLayout.LayoutParams(-1, 0, 1f))
+            rebuildSeasons()
+            rebuildEpisodes()
+        } else {
+            // Movie: scrollable synopsis + cast.
+            val right = column(Gravity.START)
+            m?.description?.takeIf { it.isNotBlank() }?.let { d ->
+                right.addView(text(d, SMALL, color = TEXT_2).marginTop(12).apply { maxLines = Int.MAX_VALUE })
+            }
+            val castNames = m?.castMembers?.map { it.name }.orEmpty()
+            if (castNames.isNotEmpty()) {
+                val castRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                castNames.take(6).forEach { castRow.addView(chip(it)) }
+                right.addView(castRow.apply { marginTop(10) })
+            }
+            val scroll = android.widget.ScrollView(this).apply { isFocusable = false; addView(right) }
+            card.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         }
-        val castNames = m?.castMembers?.map { it.name }.orEmpty()
-        if (castNames.isNotEmpty()) {
-            val castRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            castNames.take(6).forEach { castRow.addView(chip(it)) }
-            right.addView(castRow.apply { marginTop(10) })
-        }
-        // The synopsis/cast scroll inside the card so a long description never overflows the screen.
-        val scroll = android.widget.ScrollView(this).apply { isFocusable = false; addView(right) }
-        card.addView(scroll, LinearLayout.LayoutParams(0, -2, 1f))
 
         // Actions: Start over (restart this title) and Full details (explicit opt-in to the full page).
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; marginTop(14) }
@@ -2333,7 +2372,7 @@ class PlayerActivity : Screen() {
         actions.addView(startOver)
         fullDetails.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
         actions.addView(fullDetails)
-        right.addView(actions)
+        card.addView(actions)
 
         val cardWidth = if (Handheld.isHandheld(this)) resources.displayMetrics.widthPixels - dp(32) else dp(680)
         val cardHeight = (resources.displayMetrics.heightPixels * 0.82).toInt()
@@ -2344,7 +2383,47 @@ class PlayerActivity : Screen() {
             infoPanel.setOnClickListener { dismissInfo() } // a tap outside the card closes it
         }
         infoPanel.visibility = View.VISIBLE
-        startOver.requestFocus()
+        (focusTarget ?: startOver).requestFocus()
+    }
+
+    /** One episode row in the Info browser: thumbnail, "E<n> title", released/runtime, watched/current marks. */
+    private fun episodeRow(v: Video, watched: Set<String>, current: Boolean, onClick: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            isFocusable = true
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setOnClickListener { onClick() }
+        }
+        if (!v.thumbnail.isNullOrBlank()) {
+            row.addView(android.widget.ImageView(this).apply {
+                setImageURI(android.net.Uri.parse(v.thumbnail))
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            }, LinearLayout.LayoutParams(dp(96), dp(54)).apply { marginEnd = dp(12) })
+        }
+        val col = column(Gravity.START)
+        val mark = when { current -> "▶ "; v.id in watched -> "✓ "; else -> "" }
+        col.addView(text(mark + "E${v.episode}  ${v.title}", SMALL, bold = current).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        val sub = listOfNotNull(v.released, v.runtime).joinToString("  ·  ")
+        if (sub.isNotBlank()) col.addView(text(sub, SMALL, color = TEXT_2).marginTop(2))
+        row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        return row
+    }
+
+    /** Play an arbitrary episode from the Info browser: hand it to the sources page (like "next episode") and finish here. */
+    private fun playEpisode(v: Video) {
+        val videos = meta?.videos ?: return finish()
+        val after = videos.getOrNull(videos.indexOf(v) + 1)?.takeIf { it.season != 0 }
+        val name = intent.getStringExtra("name") ?: ""
+        dismissInfo()
+        startActivity(Intent(this, StreamsActivity::class.java)
+            .putExtra("type", type).putExtra("id", metaId).putExtra("name", name)
+            .putExtra("poster", intent.getStringExtra("poster")).putExtra("background", intent.getStringExtra("background"))
+            .putExtra("videoId", v.id).putExtra("nextVideoId", after?.id)
+            .putExtra("label", "$name  ·  S${v.season} E${v.episode}")
+            .putExtra("logo", meta?.logo).putExtra("still", v.thumbnail).putExtra("runtime", meta?.runtime)
+            .putExtra("episode", "S${v.season} E${v.episode}  ·  ${v.title}")
+            .putExtra("quiet", 0).putExtra("sleepAt", sleepAt))
+        finish()
     }
 
     private fun dismissInfo() {
