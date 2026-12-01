@@ -224,7 +224,20 @@ object StreamsResolver {
                 // capped. Playback still starts at the best row and only advances on a real failure.
                 val brand = internalSourceName(context)
                 var others = 0
-                val keep = best.filter { it.stream.title == brand || others++ < TRY }
+                val keep = best.filter { it.stream.title == brand || others++ < TRY }.toMutableList()
+                // The player builds its Audio-tab language list from these sources, but the Sources page shows the
+                // full ranked set. Carry one best source per language (and the untagged/"Original" group) so every
+                // dub the sources name reaches the modal — otherwise dubs past the TRY cap were invisible there.
+                fun langKeys(s: Stream): Set<String> = s.audioLanguages.ifEmpty { setOf("") }.toSet()
+                val covered = keep.flatMap { langKeys(it.stream) }.toMutableSet()
+                val have = keep.map { it.stream }.toMutableSet()
+                for (s in ranked) {
+                    val keys = langKeys(s)
+                    if (keys.any { it !in covered } && have.add(s)) {
+                        keep.add(PlaybackSource(s))
+                        covered.addAll(keys)
+                    }
+                }
                 onReady(keep)
             }
 

@@ -281,7 +281,15 @@ class StreamsActivity : Screen() {
                 // Every built-in source, so the player can downshift within a dub and switch between dubs in the Audio tab;
                 // other add-ons keep the top few. The ranked order is preserved.
                 val source = internalSourceName(this)
-                val keep = (best.filter { it.title == source } + best.filter { it.title != source }.take(TRY)).toSet()
+                val keep = (best.filter { it.title == source } + best.filter { it.title != source }.take(TRY)).toMutableSet()
+                // Carry one source per language (and the untagged/"Original" group) so the player's Audio tab lists
+                // every dub this page shows, not just those within the TRY cap.
+                fun langKeys(s: Stream): Set<String> = s.audioLanguages.ifEmpty { setOf("") }.toSet()
+                val covered = keep.flatMap { langKeys(it) }.toMutableSet()
+                for (s in best) {
+                    val keys = langKeys(s)
+                    if (keys.any { it !in covered } && keep.add(s)) covered.addAll(keys)
+                }
                 launchPlayer(JSONArray(best.filter { it in keep }.map { it.toJson() }).toString())
                 finish()
             }
