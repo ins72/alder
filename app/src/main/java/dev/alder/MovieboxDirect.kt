@@ -678,8 +678,8 @@ object MovieboxDirect {
     // ── Main entry: streams ──────────────────────────────────────────────────────
     fun streams(context: Context, type: String, videoId: String, titleOverride: String? = null): List<Stream> {
         val identity = generateClientIdentity()
-        val out = mutableListOf<Stream>()
-        val seenUrls = mutableSetOf<String>()
+        val out = java.util.Collections.synchronizedList(mutableListOf<Stream>())
+        val seenUrls = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
         android.util.Log.i("AlderMovieboxDirect", "streams type=$type videoId=$videoId title=$titleOverride")
 
@@ -712,8 +712,10 @@ object MovieboxDirect {
         android.util.Log.i("AlderMovieboxDirect", "subjectIds=$subjectIds")
 
         // Play-info + resources + detectors for every family member (each language/dub)
-        for ((subjectId, memberLang) in subjectIds) {
-            android.util.Log.i("AlderMovieboxDirect", "processing subjectId=$subjectId")
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(minOf(4, subjectIds.size.coerceAtLeast(1)))
+        val jobs = subjectIds.map { (subjectId, memberLang) ->
+            pool.submit(Runnable {
+                android.util.Log.i("AlderMovieboxDirect", "processing subjectId=$subjectId")
 
             // Play-info streams (ported from moviebox_play_info_json_to_releases)
             try {
@@ -740,8 +742,7 @@ object MovieboxDirect {
                         val manifestUrl = resolveDashManifestFromPolicy(signCookie)?.takeIf { !isDeprecationNoticeUrl(it) }
                             ?: if (streamUrl.startsWith("http") && !isDeprecationNoticeUrl(streamUrl)) streamUrl else null
                         if (manifestUrl == null) continue
-                        if (seenUrls.contains(manifestUrl)) continue
-                        seenUrls.add(manifestUrl)
+                        if (!seenUrls.add(manifestUrl)) continue
 
                         val headers = mutableMapOf(
                             "Referer" to STREAM_REFERER,
@@ -810,8 +811,7 @@ object MovieboxDirect {
                         val item = list.getJSONObject(i)
                         val releaseItem = resourceItemToRelease(item) ?: continue
                         val url = urlOfJSONObject(releaseItem) ?: continue
-                        if (seenUrls.contains(url)) continue
-                        seenUrls.add(url)
+                        if (!seenUrls.add(url)) continue
                         val filename = releaseItem.optString("fileName", releaseItem.optString("title", "Unknown Release"))
                         val height = heightOfJSONObject(releaseItem)
                         val codec = codecOfJSONObject(releaseItem)
@@ -873,8 +873,7 @@ object MovieboxDirect {
                         for (item in items) {
                             val url = urlOfJSONObject(item) ?: continue
                             if (isDeprecationNoticeUrl(url)) continue
-                            if (seenUrls.contains(url)) continue
-                            seenUrls.add(url)
+                            if (!seenUrls.add(url)) continue
                             val season = item.optInt("se", 0)
                             val ep = item.optInt("ep", 0)
                             if (playInfoSe > 0 && season != playInfoSe) continue
@@ -905,7 +904,10 @@ object MovieboxDirect {
             } catch (e: Exception) {
                 android.util.Log.w("AlderMovieboxDirect", "detectors failed for $subjectId: ${e.javaClass.simpleName}: ${e.message}")
             }
+            })
         }
+        jobs.forEach { runCatching { it.get() } }
+        pool.shutdown()
 
         android.util.Log.i("AlderMovieboxDirect", "total streams: ${out.size}")
         return out
