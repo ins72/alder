@@ -2284,11 +2284,23 @@ class PlayerActivity : Screen() {
 
         val right = column(Gravity.START)
         right.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        // TV shows: the current episode's season/episode, title and per-episode synopsis, plus the season count.
+        val currentVideo = m?.videos?.firstOrNull { it.id == videoId }
+        val isEpi = episodic && currentVideo != null
+        if (isEpi) {
+            val v = currentVideo!!
+            val seasonCount = m.videos.map { it.season }.filter { it > 0 }.distinct().size
+            val epLabel = episodeNumber(v.season, v.episode) ?: "S${v.season} E${v.episode}"
+            val seasonPart = if (seasonCount > 1) "  ·  ${seasonCount}${getString(R.string.seasons_count_suffix)}" else ""
+            right.addView(text(epLabel + seasonPart, BODY, bold = true).marginTop(6))
+            if (!v.title.isNullOrBlank()) right.addView(text(v.title, SMALL, color = TEXT_2).marginTop(2))
+        }
         val facts = listOfNotNull(m?.year, m?.runtime, m?.genres?.joinToString(" · ")?.ifEmpty { null },
             m?.rating?.let { "★ $it" }, m?.certification).joinToString("  ·  ")
         if (facts.isNotBlank()) right.addView(text(facts, SMALL, color = TEXT_2).marginTop(6))
-        m?.description?.takeIf { it.isNotBlank() }?.let { desc ->
-            right.addView(text(desc, SMALL, color = TEXT_2).marginTop(12).apply {
+        val desc = (if (isEpi) currentVideo?.overview else null)?.takeIf { it.isNotBlank() } ?: m?.description
+        desc?.takeIf { it.isNotBlank() }?.let { d ->
+            right.addView(text(d, SMALL, color = TEXT_2).marginTop(12).apply {
                 maxLines = Int.MAX_VALUE
             })
         }

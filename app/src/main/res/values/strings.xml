@@ -156,6 +156,7 @@
     <string name="player_pause">Pause</string>
     <string name="player_info">Info</string>
     <string name="player_full_details">Full details</string>
+    <string name="seasons_count_suffix"> seasons</string>
     <string name="player_live">Live</string>
     <string name="player_chapters">%1$s  ·  ▲ Chapters</string>
     <string name="player_cannot_seek">This source can\'t skip ahead. Change stream to try another.</string>
