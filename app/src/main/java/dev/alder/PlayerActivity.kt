@@ -2283,19 +2283,21 @@ class PlayerActivity : Screen() {
         if (!logoUrl.isNullOrBlank()) {
             val logoView = android.widget.ImageView(this).apply {
                 adjustViewBounds = false
-                scaleType = android.widget.ImageView.ScaleType.FIT_START
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             }
             Images.load(logoUrl, logoView, dp(480), orElse = m.background)
             headText.addView(logoView, LinearLayout.LayoutParams(-1, dp(64)))
         } else {
-            headText.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+            headText.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+            })
         }
         // Facts on two short lines so they never run off the side of the narrow panel.
         val factLines = listOfNotNull(
             listOfNotNull(m?.year, m?.runtime, m?.rating?.let { "★ $it" }).joinToString("  ·  ").ifEmpty { null },
             listOfNotNull(m?.genres?.joinToString("  ·  ")?.ifEmpty { null }, m?.certification).joinToString("  ·  ").ifEmpty { null },
         )
-        factLines.forEach { line -> headText.addView(text(line, SMALL, color = TEXT_2).marginTop(2)) }
+        factLines.forEach { line -> headText.addView(text(line, SMALL, color = TEXT_2).apply { gravity = Gravity.CENTER_HORIZONTAL }.marginTop(2)) }
         header.addView(headText, LinearLayout.LayoutParams(-1, -2))
         card.addView(header)
 
