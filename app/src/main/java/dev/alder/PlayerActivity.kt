@@ -2385,11 +2385,13 @@ class PlayerActivity : Screen() {
         actions.addView(fullDetails)
         card.addView(actions)
 
-        // Width like the reference: 80% of the screen at most, capped so it never gets too wide on a big display.
+        // Dock to the left edge as a full-height side sheet (like the reference's side panel), leaving the video visible.
         val cardWidth = minOf((resources.displayMetrics.widthPixels * 0.8).toInt(), dp(620))
-        val cardHeight = (resources.displayMetrics.heightPixels * 0.82).toInt()
+        val cardHeight = resources.displayMetrics.heightPixels - dp(54)
         infoPanel.addView(withClose(card) { dismissInfo() },
-            FrameLayout.LayoutParams(cardWidth, cardHeight, Gravity.CENTER))
+            FrameLayout.LayoutParams(cardWidth, cardHeight, Gravity.START or Gravity.TOP).apply {
+                leftMargin = dp(27); topMargin = dp(27)
+            })
         if (Handheld.isHandheld(this)) {
             card.isClickable = true // a tap on the card itself does nothing
             infoPanel.setOnClickListener { dismissInfo() } // a tap outside the card closes it
