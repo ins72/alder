@@ -176,9 +176,9 @@ object StreamsResolver {
         executor.execute {
             if (canceled) return@execute
             val res = runCatching {
-                // Prefer MovieboxDirect (host-direct, fastest); then the built-in House Stremio addon (hidden from the
-                // user's addon list); the Moviebox API is the last fallback. Rank is stable, so Direct's streams lead.
-                val own = (listOf(MovieboxDirectAddon(), HouseAddon(), MovieboxAddon()) + Stremio.addons(key)).filter { it.providesStreams }
+                // Highfly (live sports) is a hidden built-in primary source for live types; it never serves movie/series.
+                // Then prefer MovieboxDirect (host-direct); House (hidden Stremio) and the Moviebox API are fallbacks.
+                val own = (listOf(HighflyAddon(), MovieboxDirectAddon(), HouseAddon(), MovieboxAddon()) + Stremio.addons(key)).filter { it.providesStreams }
                 val lent = lenders.flatMap { lender ->
                     runCatching {
                         (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable }

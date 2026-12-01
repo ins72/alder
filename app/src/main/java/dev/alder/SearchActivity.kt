@@ -767,7 +767,7 @@ class SearchActivity : Screen() {
         showLoading()
         if (query.isEmpty()) {
             background({
-                val addons = Stremio.savedAddons(authKey.orEmpty()).orEmpty().ifEmpty { Stremio.addons(authKey.orEmpty()) }
+                val addons = Stremio.builtins + Stremio.savedAddons(authKey.orEmpty()).orEmpty().ifEmpty { Stremio.addons(authKey.orEmpty()) }
                 // Popular or trending catalogs first, then any other; one that fails or comes back empty gives way to
                 // the next. Kept per type so the landing page shows popular movies and a popular series side by side.
                 var lastError: Throwable? = null

@@ -117,6 +117,12 @@ object Stremio {
         ?.let { runCatching { result(it).getJSONArray("addons").objects().map(::Addon) }.getOrNull() }
         ?.also { addonsCache.putIfAbsent(authKey, it) } // until the fresh list arrives, details are asked of these
 
+    /** Hidden built-in addons (live sports): always available, never shown in the user's add-on list. */
+    val builtins: List<Addon> by lazy { listOf(HighflyAddon()) }
+
+    /** The user's addons plus the hidden built-ins, for catalogs/streams/meta (not for the manage-addons list). */
+    fun allAddons(authKey: String, refresh: Boolean = false): List<Addon> = builtins + addons(authKey, refresh)
+
     private fun addonsBody(authKey: String) =
         JSONObject().put("type", "AddonCollectionGet").put("authKey", authKey).put("update", true).toString()
 

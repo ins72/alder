@@ -3382,7 +3382,7 @@ class MainActivity : Screen() {
         offline: Boolean = false,
     ): HomeLibrary {
         if (grid) return HomeLibrary(list)
-        val addons by lazy { Stremio.savedAddons(key).orEmpty() }
+        val addons by lazy { Stremio.builtins + Stremio.savedAddons(key).orEmpty() }
         val remote by lazy { runCatching { Stremio.addons(key) } }
         val fetch: ((String, String) -> Meta?)? = if (offline) null else { type, id -> remote.getOrThrow().meta(type, id) }
         val found = mutableMapOf<String, MetaResolution>()
