@@ -176,7 +176,7 @@ object StreamsResolver {
         executor.execute {
             if (canceled) return@execute
             val res = runCatching {
-                val own = (listOf(HouseAddon(), MovieboxDirectAddon()) + Stremio.addons(key)).filter { it.providesStreams }
+                val own = (listOf(HouseAddon(), MovieboxDirectAddon(), MovieboxAddon()) + Stremio.addons(key)).filter { it.providesStreams }
                 val lent = lenders.flatMap { lender ->
                     runCatching {
                         (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable }
@@ -255,7 +255,7 @@ object StreamsResolver {
                         answers[i] = streamsResult.getOrNull()?.playable.orEmpty()
                         // The dub carrier answered after playback already started on the untagged base: hand its
                         // streams to the player now so the Audio tab can list every language (onReady appends them).
-                        if (started && addon is MovieboxDirectAddon) {
+                        if (started && (addon is MovieboxDirectAddon || addon is MovieboxAddon)) {
                             val late = rank(context, readyStreams(answers, true).filter(eligible), videoId, metaId, maxHeight)
                             if (late.isNotEmpty()) onReady(late.map { PlaybackSource(it) })
                         }
@@ -275,7 +275,7 @@ object StreamsResolver {
                                 // Wait for MovieboxDirect (the dub carrier) specifically: HouseAddon's base is untagged,
                                 // so starting on it alone froze the Audio tab on one language. A hard cap still starts.
                                 val brandPending = addons.withIndex().any { (i, a) ->
-                                    a is MovieboxDirectAddon && answers[i] == null
+                                    (a is MovieboxDirectAddon || a is MovieboxAddon) && answers[i] == null
                                 }
                                 mainHandler.postDelayed({ tryStart(allowGaps = true) }, if (brandPending) 3_000L else 800L)
                             }
