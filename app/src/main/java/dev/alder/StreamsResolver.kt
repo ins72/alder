@@ -177,8 +177,9 @@ object StreamsResolver {
             if (canceled) return@execute
             val res = runCatching {
                 // Highfly (live sports) is a hidden built-in primary source for live types; it never serves movie/series.
-                // Then prefer MovieboxDirect (host-direct); House (hidden Stremio) and the Moviebox API are fallbacks.
-                val own = (listOf(HighflyAddon(), MovieboxDirectAddon(), HouseAddon(), MovieboxAddon()) + Stremio.addons(key)).filter { it.providesStreams }
+                // Then prefer MovieboxDirect (host-direct) and House (hidden Stremio); the user's own add-ons come next.
+                // The Moviebox API is the last resort: only a dub/stream the others lack, and the final tiebreak.
+                val own = (listOf(HighflyAddon(), MovieboxDirectAddon(), HouseAddon()) + Stremio.addons(key) + MovieboxAddon()).filter { it.providesStreams }
                 val lent = lenders.flatMap { lender ->
                     runCatching {
                         (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable }

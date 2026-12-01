@@ -186,7 +186,7 @@ class StreamsActivity : Screen() {
             if (focus) again.requestFocus()
         }
         background({
-            val own = (listOf(HighflyAddon(), MovieboxAddon(), HouseAddon()) + Stremio.addons(key)).filter { it.providesStreams }
+            val own = (listOf(HighflyAddon(), HouseAddon()) + Stremio.addons(key) + MovieboxAddon()).filter { it.providesStreams }
             val lentAnswers = lenders.map { lender ->
                 runCatching { (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable } }
             }
