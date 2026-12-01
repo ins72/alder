@@ -2307,11 +2307,10 @@ class PlayerActivity : Screen() {
             headText.addView(text(epLabel + seasonPart, BODY, bold = true).marginTop(4))
             if (!v.title.isNullOrBlank()) headText.addView(text(v.title, SMALL, color = TEXT_2).marginTop(2))
         }
-        // Facts split over a few short lines so they never run off the side of the narrow panel.
+        // Facts on two short lines so they never run off the side of the narrow panel.
         val factLines = listOfNotNull(
-            listOfNotNull(m?.year, m?.runtime).joinToString("  ·  ").ifEmpty { null },
-            m?.genres?.joinToString("  ·  ")?.ifEmpty { null },
-            listOfNotNull(m?.rating?.let { "★ $it" }, m?.certification).joinToString("  ·  ").ifEmpty { null },
+            listOfNotNull(m?.year, m?.runtime, m?.rating?.let { "★ $it" }).joinToString("  ·  ").ifEmpty { null },
+            listOfNotNull(m?.genres?.joinToString("  ·  ")?.ifEmpty { null }, m?.certification).joinToString("  ·  ").ifEmpty { null },
         )
         factLines.forEach { line -> headText.addView(text(line, SMALL, color = TEXT_2).marginTop(2)) }
         header.addView(headText, LinearLayout.LayoutParams(0, -2, 1f))
