@@ -2282,11 +2282,11 @@ class PlayerActivity : Screen() {
         val logoUrl = m?.logo
         if (!logoUrl.isNullOrBlank()) {
             val logoView = android.widget.ImageView(this).apply {
-                adjustViewBounds = true
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                adjustViewBounds = false
+                scaleType = android.widget.ImageView.ScaleType.FIT_START
             }
-            Images.load(logoUrl, logoView, dp(360), orElse = m.background)
-            headText.addView(logoView, LinearLayout.LayoutParams(-2, dp(64)))
+            Images.load(logoUrl, logoView, dp(480), orElse = m.background)
+            headText.addView(logoView, LinearLayout.LayoutParams(-1, dp(64)))
         } else {
             headText.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
         }
