@@ -2320,7 +2320,7 @@ class PlayerActivity : Screen() {
         // Capped relative to the screen and scrollable when long, so the season/episode list keeps its height.
         val desc = (if (isEpi) currentVideo?.overview else null)?.takeIf { it.isNotBlank() } ?: m?.description
         if (!desc.isNullOrBlank()) {
-            val descCap = (resources.displayMetrics.heightPixels * 0.20).toInt()
+            val descCap = (resources.displayMetrics.heightPixels * 0.15).toInt()
             val descScroll = MaxHeightScrollView(this, descCap).apply { isFocusable = false }
             descScroll.addView(text(desc, SMALL, color = TEXT_2).apply { maxLines = Int.MAX_VALUE })
             card.addView(descScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
