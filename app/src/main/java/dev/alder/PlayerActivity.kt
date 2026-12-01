@@ -2277,7 +2277,7 @@ class PlayerActivity : Screen() {
 
         // Header: logo / name + facts, spanning the full modal width (no poster).
         val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val headText = column(Gravity.START)
+        val headText = column(Gravity.CENTER_HORIZONTAL)
         // The title's logo artwork (wordmark) when the add-on provides one, like the reference; else the plain name.
         val logoUrl = m?.logo
         if (!logoUrl.isNullOrBlank()) {
