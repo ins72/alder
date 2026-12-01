@@ -3123,7 +3123,7 @@ class PlayerActivity : Screen() {
             stream = currentSource?.stream,
             videoHeight = videoHeight,
             videoWidth = videoWidth,
-            audioLanguage = audio?.language,
+            audioLanguage = currentSource?.language?.takeUnless { audioChosenByViewer } ?: audio?.language,
             audioMime = audio?.sampleMimeType,
             audioLabel = audio?.label,
             audioChannels = audio?.channelCount?.takeIf { it > 0 } ?: 0,
