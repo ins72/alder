@@ -2172,6 +2172,9 @@ class PlayerActivity : Screen() {
     private fun stalled() {
         val now = System.currentTimeMillis()
         if (now < switchGraceUntil) return // just switched quality: let the new source buffer before judging it
+        // A healthy buffer means this is a transient rebuffer (e.g. DASH segment boundary), not a real stall: the
+        // player has plenty to play, so never downgrade quality or churn the source over it.
+        if (player.totalBufferedDuration > 5_000) return
         stalls.addLast(now)
         while (stalls.first() < now - 60_000) stalls.removeFirst()
         // Download speed against the file's bitrate tells a slow link (speed below bitrate) from a short buffer.
