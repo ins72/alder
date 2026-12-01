@@ -2315,12 +2315,11 @@ class PlayerActivity : Screen() {
 
         var focusTarget: View? = null
         if (isEpi) {
-            // Season bar + episode list, like the reference: pick a season, then tap an episode to play it.
+            // Season dropdown + full-width episode list, like the reference: pick a season, then tap an episode to play it.
             val videos = m.videos
             val watched = Library.watched(item, videos)
             val seasons = videos.map { it.season }.distinct().sortedBy { if (it == 0) Int.MAX_VALUE else it }
             var selectedSeason = currentVideo!!.season
-            val seasonRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; marginTop(12) }
             val episodeScroll = android.widget.ScrollView(this).apply { isFocusable = false }
             fun seasonLabel(s: Int) = if (s > 0) getString(R.string.season_number, s) else getString(R.string.season_specials)
             fun rebuildEpisodes() {
@@ -2331,23 +2330,25 @@ class PlayerActivity : Screen() {
                     list.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
                     if (focusTarget == null && v.id == videoId) focusTarget = row
                 }
-                episodeScroll.addView(list)
+                episodeScroll.addView(list, FrameLayout.LayoutParams(-1, -2))
             }
-            fun rebuildSeasons() {
-                seasonRow.removeAllViews()
-                seasons.forEach { s ->
-                    val c = chip(seasonLabel(s), selected = s == selectedSeason).apply {
-                        setOnClickListener { selectedSeason = s; rebuildSeasons(); rebuildEpisodes() }
+            val seasonLabels = seasons.map(::seasonLabel)
+            val seasonSpinner = android.widget.Spinner(this).apply {
+                adapter = android.widget.ArrayAdapter(this@PlayerActivity, android.R.layout.simple_spinner_item, seasonLabels).apply {
+                    setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+                }
+                setSelection(seasons.indexOf(selectedSeason).coerceAtLeast(0), false)
+                onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                        val s = seasons[position]
+                        if (s != selectedSeason) { selectedSeason = s; rebuildEpisodes() }
                     }
-                    c.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6) }
-                    seasonRow.addView(c)
-                    if (focusTarget == null && s == selectedSeason) focusTarget = c
+                    override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
                 }
             }
-            val seasonScroll = android.widget.HorizontalScrollView(this).apply { isFocusable = false; addView(seasonRow) }
-            card.addView(seasonScroll)
+            card.addView(seasonSpinner, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             card.addView(episodeScroll, LinearLayout.LayoutParams(-1, 0, 1f))
-            rebuildSeasons()
+            if (focusTarget == null) focusTarget = seasonSpinner
             rebuildEpisodes()
         } else {
             // Movie: scrollable synopsis + cast.
@@ -2387,7 +2388,7 @@ class PlayerActivity : Screen() {
         card.addView(actions)
 
         // Dock to the right edge as a full-height side sheet, leaving the video visible on the left.
-        val cardWidth = minOf((resources.displayMetrics.widthPixels * 0.8).toInt(), dp(620))
+        val cardWidth = minOf((resources.displayMetrics.widthPixels * 0.7).toInt(), dp(480))
         val cardHeight = resources.displayMetrics.heightPixels - dp(54)
         infoPanel.addView(withClose(card) { dismissInfo() },
             FrameLayout.LayoutParams(cardWidth, cardHeight, Gravity.END or Gravity.TOP).apply {
