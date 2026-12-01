@@ -2422,23 +2422,50 @@ class PlayerActivity : Screen() {
         }
     }
 
-    /** One episode row in the Info browser: thumbnail, "E<n> title", released/runtime, watched/current marks. */
+    /** One episode row in the Info browser: thumbnail (with a watched overlay), "E<n> title", released/runtime,
+     *  a current marker, and a clear focus highlight + "plays on OK" hint for D-pad. */
     private fun episodeRow(v: Video, watched: Set<String>, current: Boolean, background: String?, onClick: () -> Unit): View {
+        val isWatched = v.id in watched
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             isFocusable = true
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(6), dp(8), dp(6))
             setOnClickListener { onClick() }
         }
+        // Thumbnail; watched episodes get a dark scrim + check so they read at a glance while skimming.
+        val thumbWrap = FrameLayout(this)
         val thumb = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP }
         Images.load(v.thumbnail, thumb, dp(96), orElse = background)
-        row.addView(thumb, LinearLayout.LayoutParams(dp(96), dp(54)).apply { marginEnd = dp(12) })
+        thumbWrap.addView(thumb, FrameLayout.LayoutParams(-1, -1))
+        if (isWatched) {
+            thumbWrap.addView(View(this).apply { setBackground(rounded(0x99000000.toInt(), 4)) },
+                FrameLayout.LayoutParams(-1, -1))
+            thumbWrap.addView(text("✓", SMALL, bold = true, color = TUNGSTEN).apply { gravity = Gravity.CENTER },
+                FrameLayout.LayoutParams(-1, -1))
+        }
+        row.addView(thumbWrap, LinearLayout.LayoutParams(dp(96), dp(54)).apply { marginEnd = dp(12) })
         val col = column(Gravity.START)
-        val mark = when { current -> "▶ "; v.id in watched -> "✓ "; else -> "" }
-        col.addView(text(mark + "E${v.episode}  ${v.title}", SMALL, bold = current).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        val title = text((if (current) "▶ " else "") + "E${v.episode}  ${v.title}", SMALL, bold = current).apply {
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+        }
+        col.addView(title)
         val sub = listOfNotNull(episodeDate(v.released), v.runtime).joinToString("  ·  ")
         if (sub.isNotBlank()) col.addView(text(sub, SMALL, color = TEXT_2).marginTop(2))
         row.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        // Trailing hint shown only while focused: makes it unambiguous which episode OK will play.
+        val playHint = text("▶", SMALL, bold = true, color = TUNGSTEN).apply { visibility = View.GONE }
+        row.addView(playHint, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) })
+
+        fun rest() = if (current) rounded(0x33F3D9B1.toInt(), 8) else null
+        row.background = rest()
+        row.setOnFocusChangeListener { _, has ->
+            row.background = if (has) GradientDrawable().apply {
+                setColor(ROW_FOCUSED); cornerRadius = dp(8).toFloat(); setStroke(dp(2), TUNGSTEN_RIM)
+            } else rest()
+            title.setTextColor(if (has || current) TEXT else TEXT_2)
+            playHint.visibility = if (has) View.VISIBLE else View.GONE
+        }
         return row
     }
 
