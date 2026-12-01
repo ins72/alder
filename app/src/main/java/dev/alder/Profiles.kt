@@ -83,6 +83,7 @@ object Profiles {
         save(prefs, entries(context).map { if (it.id == id) it.copy(deleted = true, mod = now) else it })
         if (prefs.getString("active", null) == id) prefs.edit().remove("active").apply()
         prefs.edit().remove("shareStreams:$id").remove("signedOut:$id").apply()
+        Library.listDates(context, id).edit().clear().apply()
         Settings.forget(context, id)
         context.getSharedPreferences("search", Context.MODE_PRIVATE).edit().remove("recent:$id").apply()
         context.getSharedPreferences("home", Context.MODE_PRIVATE).edit().remove("art:$id").remove("logo:$id").remove("discover:$id").apply()
@@ -118,7 +119,6 @@ object Profiles {
         prefs(context).edit().putBoolean("signedOut:$id", true).apply()
         WatchNext.invalidate()
     }
-
     /**
      * A household member who is a profile card but whose sign-in this device does not hold yet: the card shows their
      * name/colour and asks them to sign in (which fills the auth key) before it opens. Keyed by a stable id from email.
