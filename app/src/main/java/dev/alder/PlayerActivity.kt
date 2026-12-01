@@ -369,7 +369,8 @@ class PlayerActivity : Screen() {
     /** The arrow leaves the player at once, as Back does with nothing open; with a panel up it only closes the panel. */
     override fun arrowBack() {
         if (options.visibility == View.VISIBLE || upNextPanel.visibility == View.VISIBLE ||
-            stallPanel.visibility == View.VISIBLE || stillPanel.visibility == View.VISIBLE) pressBack() else finish()
+            stallPanel.visibility == View.VISIBLE || stillPanel.visibility == View.VISIBLE ||
+            (::infoPanel.isInitialized && infoPanel.visibility == View.VISIBLE)) pressBack() else finish()
     }
 
     // Picture in picture: Home while a film plays shrinks it to a floating window instead of stopping it.
@@ -554,6 +555,8 @@ class PlayerActivity : Screen() {
     // "Up next": offered during credits; the current episode keeps playing until the viewer chooses the next one.
     private lateinit var upNextPanel: FrameLayout
     private var upNextDismissed = false
+    // "Info": a modal card over the still-playing video (title facts, description, cast); Back/close/tap-outside dismisses.
+    private lateinit var infoPanel: FrameLayout
     // "Still watching?": episodes before this one that ended with no key pressed (carried in the intent from one
     // episode to the next, and to another source), and the sleep choices: stop when this one ends, or pause at sleepAt.
     private lateinit var stillPanel: FrameLayout
@@ -703,6 +706,7 @@ class PlayerActivity : Screen() {
         pausedShade = View(this).apply { setBackgroundColor(0x4D000000); visibility = View.GONE }
         upNextPanel = FrameLayout(this).apply { visibility = View.GONE }
         stillPanel = FrameLayout(this).apply { visibility = View.GONE }
+        infoPanel = FrameLayout(this).apply { visibility = View.GONE }
         quiet = intent.getIntExtra("quiet", 0)
         sleepAt = intent.getLongExtra("sleepAt", 0L)
         stopAfter = intent.getBooleanExtra("stopAfter", false) // another source of this video; the next episode gets a fresh intent
@@ -734,6 +738,7 @@ class PlayerActivity : Screen() {
             addView(stallPanel, FrameLayout.LayoutParams(-1, -1))
             addView(upNextPanel, FrameLayout.LayoutParams(-1, -1))
             addView(stillPanel, FrameLayout.LayoutParams(-1, -1))
+            addView(infoPanel, FrameLayout.LayoutParams(-1, -1))
             addView(skip, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(PAD), dp(PAD + 40)) })
         }
         if (Handheld.isHandheld(this)) { installTouch() }
@@ -2250,6 +2255,92 @@ class PlayerActivity : Screen() {
         upNextPanel.visibility = View.GONE
     }
 
+    /**
+     * The Info modal: a centered glass card over the still-playing video (the picture keeps running behind a light
+     * scrim). Shows the title's facts, a scrollable synopsis and cast, plus Start over / Full details. Back, the close
+     * button or a tap outside dismisses it and returns focus to the controls — playback is never stopped.
+     */
+    private fun showInfo() {
+        if (infoPanel.visibility == View.VISIBLE) return
+        infoPanel.removeAllViews()
+        infoPanel.setBackgroundColor(0x99000000.toInt()) // dim the video a little; it keeps playing behind the card
+        val m = meta
+        val name = m?.name?.takeIf { it.isNotBlank() } ?: intent.getStringExtra("name").orEmpty()
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = videoGlass(16)
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+        }
+        // Poster on the left (hidden on very narrow screens so the text has room).
+        val posterUrl = m?.poster ?: intent.getStringExtra("poster")
+        val narrow = resources.displayMetrics.widthPixels < dp(360)
+        if (!posterUrl.isNullOrBlank() && !narrow) {
+            card.addView(android.widget.ImageView(this).apply {
+                setImageURI(android.net.Uri.parse(posterUrl))
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            }, LinearLayout.LayoutParams(dp(140), dp(210)).apply { marginEnd = dp(16) })
+        }
+
+        val right = column(Gravity.START)
+        right.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        val facts = listOfNotNull(m?.year, m?.runtime, m?.genres?.joinToString(" · ")?.ifEmpty { null },
+            m?.rating?.let { "★ $it" }, m?.certification).joinToString("  ·  ")
+        if (facts.isNotBlank()) right.addView(text(facts, SMALL, color = TEXT_2).marginTop(6))
+        m?.description?.takeIf { it.isNotBlank() }?.let { desc ->
+            right.addView(text(desc, SMALL, color = TEXT_2).marginTop(12).apply {
+                maxLines = Int.MAX_VALUE
+            })
+        }
+        val castNames = m?.castMembers?.map { it.name }.orEmpty()
+        if (castNames.isNotEmpty()) {
+            val castRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            castNames.take(6).forEach { castRow.addView(chip(it)) }
+            right.addView(castRow.apply { marginTop(10) })
+        }
+        // The synopsis/cast scroll inside the card so a long description never overflows the screen.
+        val scroll = android.widget.ScrollView(this).apply { isFocusable = false; addView(right) }
+        card.addView(scroll, LinearLayout.LayoutParams(0, -2, 1f))
+
+        // Actions: Start over (restart this title) and Full details (explicit opt-in to the full page).
+        val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; marginTop(14) }
+        val startOver = pill(getString(R.string.action_start_over)).apply {
+            setOnClickListener { player.seekTo(0); player.play(); dismissInfo() }
+        }
+        val fullDetails = chip(getString(R.string.player_full_details)).apply {
+            setOnClickListener {
+                dismissInfo()
+                startActivity(Intent(this@PlayerActivity, DetailsActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("type", type).putExtra("id", metaId)
+                    .putExtra("name", name)
+                    .putExtra("poster", m?.poster ?: intent.getStringExtra("poster"))
+                    .putExtra("background", m?.background ?: intent.getStringExtra("background")))
+            }
+        }
+        actions.addView(startOver)
+        fullDetails.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
+        actions.addView(fullDetails)
+        right.addView(actions)
+
+        val cardWidth = if (Handheld.isHandheld(this)) resources.displayMetrics.widthPixels - dp(32) else dp(680)
+        val cardHeight = (resources.displayMetrics.heightPixels * 0.82).toInt()
+        infoPanel.addView(withClose(card) { dismissInfo() },
+            FrameLayout.LayoutParams(cardWidth, cardHeight, Gravity.CENTER))
+        if (Handheld.isHandheld(this)) {
+            card.isClickable = true // a tap on the card itself does nothing
+            infoPanel.setOnClickListener { dismissInfo() } // a tap outside the card closes it
+        }
+        infoPanel.visibility = View.VISIBLE
+        startOver.requestFocus()
+    }
+
+    private fun dismissInfo() {
+        infoPanel.visibility = View.GONE
+        infoPanel.removeAllViews()
+        showControls(playPause)
+    }
+
     /** Hands the next episode to the sources page, which starts it (preferring this release's group) and finishes here.
      *  [quietly]: episodes in a row that ended with no key pressed (0 when the viewer chose it). */
     private fun playNext(quietly: Int = 0) {
@@ -2400,6 +2491,13 @@ class PlayerActivity : Screen() {
         if (stallPanel.visibility == View.VISIBLE) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) dismissStall()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
+        if (::infoPanel.isInitialized && infoPanel.visibility == View.VISIBLE) {
+            if (event.keyCode == KeyEvent.KEYCODE_BACK) {
+                if (event.action == KeyEvent.ACTION_UP) dismissInfo()
                 return true
             }
             return super.dispatchKeyEvent(event)
@@ -2757,13 +2855,8 @@ class PlayerActivity : Screen() {
         }
         val nextButton = button(getString(R.string.player_next_episode), R.drawable.ic_next_episode) { playNext() }
         val infoButton = button(getString(R.string.player_info), R.drawable.ic_info) {
-            // Stay on the back stack so Back from the details page returns here, paused, instead of leaving the player.
-            startActivity(Intent(this, DetailsActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                .putExtra("type", type).putExtra("id", metaId)
-                .putExtra("name", intent.getStringExtra("name"))
-                .putExtra("poster", intent.getStringExtra("poster"))
-                .putExtra("background", intent.getStringExtra("background")))
+            // A modal card over the still-playing video, not a full-screen page that stops playback.
+            showInfo()
         }
         nextCell = buttonCell(nextButton).apply { visibility = View.GONE }
         speedCell = buttonCell(speedButton)
