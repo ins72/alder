@@ -2382,7 +2382,7 @@ class PlayerActivity : Screen() {
         fullDetails.layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(8) }
         actions.addView(fullDetails)
         val actionsScroll = android.widget.HorizontalScrollView(this).apply {
-            isFocusable = false; fillViewport = true
+            isFocusable = false
             addView(actions, FrameLayout.LayoutParams(-1, -2))
         }
         card.addView(actionsScroll, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(14) })
