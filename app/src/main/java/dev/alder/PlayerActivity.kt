@@ -2299,14 +2299,6 @@ class PlayerActivity : Screen() {
         } else {
             headText.addView(text(name, SERIF_TITLE, bold = true, serif = true).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
         }
-        if (isEpi) {
-            val v = currentVideo!!
-            val seasonCount = m.videos.map { it.season }.filter { it > 0 }.distinct().size
-            val epLabel = episodeNumber(v.season, v.episode) ?: "S${v.season} E${v.episode}"
-            val seasonPart = if (seasonCount > 1) "  ·  ${seasonCount}${getString(R.string.seasons_count_suffix)}" else ""
-            headText.addView(text(epLabel + seasonPart, BODY, bold = true).marginTop(4))
-            if (!v.title.isNullOrBlank()) headText.addView(text(v.title, SMALL, color = TEXT_2).marginTop(2))
-        }
         // Facts on two short lines so they never run off the side of the narrow panel.
         val factLines = listOfNotNull(
             listOfNotNull(m?.year, m?.runtime, m?.rating?.let { "★ $it" }).joinToString("  ·  ").ifEmpty { null },
