@@ -111,15 +111,30 @@ object Vidfind {
                     if (u.contains("master.m3u8") && holder[0] == null) {
                         holder[0] = u
                         latch.countDown()
+                    } else if (u.contains(".m3u8") || u.contains("/embed/") || u.contains("player") || u.contains("vidsrc")) {
+                        android.util.Log.i("AlderVidfind", "req: ${u.take(120)}")
                     }
                     return null
                 }
 
                 override fun onPageFinished(view: WebView, url: String?) {
-                    // The player only loads the stream after its play button is clicked.
-                    view.evaluateJavascript(
-                        "(function(){var b=document.querySelector('$PLAY_SELECTOR');if(b){b.click();}})();", null
-                    )
+                    // The player only loads the stream after its play button is clicked. The real player is a
+                    // cross-origin iframe (stellarconductornexus.com) whose #bigPlay can't be clicked from the top
+                    // document, so navigate the top page to that iframe URL (keeping its vs token) to make the button
+                    // top-level, then click it (with retries, since the player initialises after DOMContentLoaded).
+                    fun poke() {
+                        view.evaluateJavascript(
+                            "(function(){" +
+                                "var b=document.querySelector('$PLAY_SELECTOR');if(b){b.click();}" +
+                                "var f=document.querySelector('iframe');" +
+                                "if(f&&f.src&&f.src.indexOf('stellar')>=0&&window.location.href.indexOf('stellar')<0){window.location.href=f.src;}" +
+                                "})();", null
+                        )
+                    }
+                    poke()
+                    view.postDelayed({ poke() }, 1_500)
+                    view.postDelayed({ poke() }, 3_500)
+                    view.postDelayed({ poke() }, 6_000)
                 }
             }
             webView.loadUrl(embed)
