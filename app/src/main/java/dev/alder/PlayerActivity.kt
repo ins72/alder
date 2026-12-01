@@ -1628,7 +1628,9 @@ class PlayerActivity : Screen() {
         // language list (10 French sources still collapse to one "French" entry, alongside "Original" if any untagged).
         if (groups.keys.none { it.isNotEmpty() }) return emptyList()
         val choices = groups.entries.map { (code, indices) ->
-            val idx = indices.minByOrNull { i -> PlaybackOrder.score(sources[i].stream) } ?: indices.first()
+            // sources is priority-ordered (StreamIMDb > direct > House > other > Moviebox API), so the first index is
+            // the highest-priority source for this language — never settle for a lower-priority one when a higher exists.
+            val idx = indices.first()
             val label = if (code.isEmpty()) "Original" else Languages.name(code)
             TrackChoice(id = "dub:$idx", name = label, langCode = code.ifEmpty { null }, isSelected = at in indices)
         }

@@ -36,13 +36,14 @@ object StreamsResolver {
         streams: List<Stream>,
         videoId: String,
         metaId: String?,
-        maxHeight: Int = 0
+        maxHeight: Int = 0,
+        priority: (Stream) -> Int = { 0 }
     ): List<Stream> {
         val prefs = context.getSharedPreferences("sources", Context.MODE_PRIVATE)
         val file = prefs.getString("file:$videoId", null)
         val binge = metaId?.let { prefs.getString("binge:$it", null) }
         val tv = Device.of(context)
-        return rank(streams, tv, Settings.displayHeight(context), file, binge, maxHeight > 0, preference(context))
+        return rank(streams, tv, Settings.displayHeight(context), file, binge, maxHeight > 0, preference(context), priority)
     }
 
     internal fun rank(
@@ -52,12 +53,16 @@ object StreamsResolver {
         file: String?,
         binge: String?,
         lower: Boolean,
-        prefer: (Stream) -> Int
+        prefer: (Stream) -> Int,
+        priority: (Stream) -> Int = { 0 }
     ): List<Stream> {
         val displayHeight = if (displayOverride > 0) displayOverride else tv.height
+        // Source add-on priority is the primary key (StreamIMDb > direct > House > other add-ons > Moviebox API):
+        // a higher-priority source is always tried before a lower one, whatever its quality. The rest break ties.
         // P2P after every direct or debrid source: peers start slower and can't be checked first.
         // A P2P source its add-on says nobody shares (👤 0) can't start: after every other.
-        return streams.sortedWith(compareBy<Stream> { it.torrent != null }
+        return streams.sortedWith(compareBy<Stream> { priority(it) }
+            .thenBy { it.torrent != null }
             .thenBy { it.torrent != null && it.seeders == 0 }
             .thenByDescending { if (lower) it.height else 0 }
             .thenByDescending { file != null && it.filename == file }
@@ -176,10 +181,14 @@ object StreamsResolver {
         executor.execute {
             if (canceled) return@execute
             val res = runCatching {
-                // Highfly (live sports) is a hidden built-in primary source for live types; it never serves movie/series.
-                // Then prefer MovieboxDirect (host-direct) and House (hidden Stremio); the user's own add-ons come next.
-                // The Moviebox API is the last resort: only a dub/stream the others lack, and the final tiebreak.
-                val own = (listOf(HighflyAddon(), MovieboxDirectAddon(), HouseAddon()) + Stremio.addons(key) + MovieboxAddon()).filter { it.providesStreams }
+                // Strict source priority on every load/switch: StreamIMDb first, then MovieboxDirect (host-direct) and
+                // House (hidden Stremio), then the rest of the user's add-ons; the Moviebox API is the last resort.
+                fun isStreamImdb(a: Addon) = a.id == "org.local.streamimdb" ||
+                    a.name.contains("streamimdb", true) || a.transportUrl.contains("thehouseofthemaster", true)
+                val userAddons = Stremio.addons(key)
+                val streamImdb = userAddons.filter { isStreamImdb(it) }
+                val others = userAddons.filterNot { isStreamImdb(it) }
+                val own = (streamImdb + listOf(MovieboxDirectAddon(), HouseAddon()) + others + MovieboxAddon()).filter { it.providesStreams }
                 val lent = lenders.flatMap { lender ->
                     runCatching {
                         (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable }
@@ -196,13 +205,22 @@ object StreamsResolver {
 
             val answers = arrayOfNulls<List<Stream>>(addons.size)
 
+            // Each stream's source add-on priority (its index in the ordered add-on list): lower is higher priority.
+            val streamPriority = java.util.IdentityHashMap<Stream, Int>()
+            fun priorityOf(s: Stream): Int = streamPriority[s] ?: addons.size
+            fun rebuildPriority() {
+                streamPriority.clear()
+                answers.forEachIndexed { i, list -> list?.forEach { streamPriority[it] = i } }
+            }
+
             fun tryStart(allowGaps: Boolean = false) {
                 if (canceled || started) return
                 val pending = answers.any { it == null }
                 val preferredOnly = pending && languages.isNotEmpty()
                 if (preferredOnly && preferredStarted) return
                 val ready = readyStreams(answers, allowGaps)
-                val ranked = rank(context, ready.filter(eligible), videoId, metaId, maxHeight)
+                rebuildPriority()
+                val ranked = rank(context, ready.filter(eligible), videoId, metaId, maxHeight, priority = ::priorityOf)
                 // A known preferred-language source can start now. Fallbacks wait for every add-on.
                 if (preferredOnly) {
                     val preferred = playbackQueue(ranked, languages.take(1))
@@ -259,7 +277,8 @@ object StreamsResolver {
                         // The dub carrier answered after playback already started on the untagged base: hand its
                         // streams to the player now so the Audio tab can list every language (onReady appends them).
                         if (started && (addon is MovieboxDirectAddon || addon is MovieboxAddon)) {
-                            val late = rank(context, readyStreams(answers, true).filter(eligible), videoId, metaId, maxHeight)
+                            rebuildPriority()
+                            val late = rank(context, readyStreams(answers, true).filter(eligible), videoId, metaId, maxHeight, priority = ::priorityOf)
                             if (late.isNotEmpty()) onReady(late.map { PlaybackSource(it) })
                         }
                         if (answers.all { it != null }) {
