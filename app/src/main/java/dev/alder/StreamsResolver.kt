@@ -181,14 +181,13 @@ object StreamsResolver {
         executor.execute {
             if (canceled) return@execute
             val res = runCatching {
-                // Strict source priority on every load/switch: StreamIMDb first, then MovieboxDirect (host-direct) and
-                // House (hidden Stremio), then the rest of the user's add-ons; the Moviebox API is the last resort.
+                // Strict source priority on every load/switch: StreamIMDb (HouseAddon == org.local.streamimdb,
+                // thehouseofthemaster.pt) first, then MovieboxDirect (host-direct), then the rest of the user's add-ons;
+                // the Moviebox API is the last resort. A separately-installed StreamIMDb is dropped so it never doubles House.
                 fun isStreamImdb(a: Addon) = a.id == "org.local.streamimdb" ||
                     a.name.contains("streamimdb", true) || a.transportUrl.contains("thehouseofthemaster", true)
-                val userAddons = Stremio.addons(key)
-                val streamImdb = userAddons.filter { isStreamImdb(it) }
-                val others = userAddons.filterNot { isStreamImdb(it) }
-                val own = (streamImdb + listOf(MovieboxDirectAddon(), HouseAddon()) + others + MovieboxAddon()).filter { it.providesStreams }
+                val others = Stremio.addons(key).filterNot { isStreamImdb(it) }
+                val own = (listOf(HouseAddon(), MovieboxDirectAddon()) + others + MovieboxAddon()).filter { it.providesStreams }
                 val lent = lenders.flatMap { lender ->
                     runCatching {
                         (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable }

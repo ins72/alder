@@ -188,9 +188,8 @@ class StreamsActivity : Screen() {
         background({
             fun isStreamImdb(a: Addon) = a.id == "org.local.streamimdb" ||
                 a.name.contains("streamimdb", true) || a.transportUrl.contains("thehouseofthemaster", true)
-            val userAddons = Stremio.addons(key)
-            val own = (userAddons.filter { isStreamImdb(it) } + listOf(HouseAddon()) +
-                userAddons.filterNot { isStreamImdb(it) } + MovieboxAddon()).filter { it.providesStreams }
+            val others = Stremio.addons(key).filterNot { isStreamImdb(it) }
+            val own = (listOf(HouseAddon(), MovieboxDirectAddon()) + others + MovieboxAddon()).filter { it.providesStreams }
             val lentAnswers = lenders.map { lender ->
                 runCatching { (Stremio.savedAddons(lender.authKey) ?: Stremio.addons(lender.authKey)).filter { it.shareable } }
             }

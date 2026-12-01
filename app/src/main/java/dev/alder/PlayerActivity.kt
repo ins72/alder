@@ -2012,12 +2012,25 @@ class PlayerActivity : Screen() {
         return if (onlyAired && next != null && !isEpisodeAired(next.released)) null else next
     }
 
-    /** The current dub's sources, best quality first (same audio language; all untagged for the Original audio).
-     *  Sources whose audio failed this title are left out so the quality ladder never bounces back into them. */
+    /** A source's priority tier, from its host: StreamIMDb (thehouseofthemaster) is its own top tier; every Moviebox
+     *  host (direct + API) is the lower tier. Adaptive quality only ever steps within one tier, so a stall on StreamIMDb
+     *  never drops the viewer onto the Moviebox API. */
+    private fun sourceTier(s: Stream): String = when {
+        s.url.contains("thehouseofthemaster") -> "streamimdb"
+        s.url.contains("moviebox") -> "moviebox"
+        else -> s.url.take(48)
+    }
+
+    /** The current dub's sources in priority-then-quality order (same audio language AND same priority tier; all untagged
+     *  for the Original audio). sources is priority-ordered, so the natural index order keeps a higher-priority source
+     *  ahead of a lower one and the quality ladder never leaves the tier. Sources whose audio failed are left out. */
     private fun dubPeers(): List<Int> {
-        val langs = sources.getOrNull(at)?.audioLanguages ?: return emptyList()
-        return sources.indices.filter { it !in audioDead && sources[it].audioLanguages == langs }
-            .sortedBy { PlaybackOrder.score(sources[it].stream) }
+        val current = sources.getOrNull(at) ?: return emptyList()
+        val langs = current.audioLanguages
+        val tier = sourceTier(current.stream)
+        return sources.indices.filter {
+            it !in audioDead && sources[it].audioLanguages == langs && sourceTier(sources[it].stream) == tier
+        }
     }
 
     private fun atLowestQuality(): Boolean {
@@ -2050,7 +2063,7 @@ class PlayerActivity : Screen() {
         val langs = sources.getOrNull(at)?.audioLanguages ?: return false
         val target = sources.indices
             .filter { it != at && it !in audioDead && sources[it].audioLanguages == langs }
-            .minByOrNull { PlaybackOrder.score(sources[it].stream) } ?: return false
+            .firstOrNull() ?: return false // highest-priority remaining source for this dub (sources is priority-ordered)
         val resume = position()
         audioDead += at
         at = target
@@ -2073,7 +2086,7 @@ class PlayerActivity : Screen() {
         val langs = current.audioLanguages
         val donor = sources.indices
             .filter { it != at && it !in audioDead && sources[it].audioLanguages == langs }
-            .minByOrNull { PlaybackOrder.score(sources[it].stream) }
+            .firstOrNull() // highest-priority remaining source for this dub (sources is priority-ordered)
             ?: return switchDubForAudio(reason) // no same-dub donor left: switch source as before
         val donorStream = sources[donor].stream
         borrowedFor = donorStream
@@ -2166,10 +2179,11 @@ class PlayerActivity : Screen() {
         val fileKbps = if (size > 0 && player.duration > 0) size * 8 / player.duration else -1
         android.util.Log.i("Alder", "stall: download ${DefaultBandwidthMeter.getSingletonInstance(this).bitrateEstimate / 1000} kbps, " +
             "file $fileKbps kbps, buffered ${player.totalBufferedDuration} ms, heap ${Runtime.getRuntime().maxMemory() shr 20} MB")
-        // Auto quality: a stall drops one quality step in the SAME dub at once (never another dub).
-        if (!atLowestQuality() && switchQuality(1, "stall")) { downscaled = true; downscaleAt = now; return }
+        // Auto quality: only drop a quality step (in the SAME dub and tier) after the source has stalled repeatedly
+        // (>=3 times in the window), not on the first hiccup — a single slow buffer must not churn the source/loading.
+        if (stalls.size >= 3 && !atLowestQuality() && switchQuality(1, "stall")) { downscaled = true; downscaleAt = now; return }
         val height = sources[at].stream.height
-        if (stalls.size != 3 || offeringLower || upNextPanel.visibility == View.VISIBLE || lowerSourceHeight(height) == null) return
+        if (stalls.size < 3 || offeringLower || upNextPanel.visibility == View.VISIBLE || lowerSourceHeight(height) == null) return
         showStall(height)
     }
 
