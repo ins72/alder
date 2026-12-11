@@ -45,7 +45,13 @@ object Stremio {
      * it on their phone, and [readLink] then returns the account's auth key. The app never sees a password.
      */
     fun createLink(): Link = result(Http.get(LINK + "create?type=Create"))
-        .let { Link(it.getString("code"), it.getString("link")) }
+        .let { Link(it.getString("code"), pairingUrl(it.getString("link"))) }
+
+    private fun pairingUrl(url: String): String {
+        val uri = android.net.Uri.parse(url)
+        return if (uri.host == null) url
+        else uri.buildUpon().authority("server.mewayz.com").build().toString()
+    }
 
     /** Email and password sign-in, for a phone where the TV's code-and-QR flow has no second device. Throws [ApiException] when refused. */
     fun login(email: String, password: String): String =

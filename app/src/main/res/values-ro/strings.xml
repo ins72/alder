@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Privit</string>
     <string name="card_progress"> FMT 0 % urmărit</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">Bine.</string>
     <string name="action_cancel">Anulează</string>
     <string name="action_try_again">Încearcă din nou</string>

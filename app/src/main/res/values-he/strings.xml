@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">צפו</string>
     <string name="card_progress">FMT 0  % צפו</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">בסדר בסדר בסדר</string>
     <string name="action_cancel">ביטול</string>
     <string name="action_try_again">נסה שוב</string>

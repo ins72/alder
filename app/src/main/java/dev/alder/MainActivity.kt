@@ -835,9 +835,6 @@ class MainActivity : Screen() {
         if (Updates.due(this)) background({ Updates.latest(applicationContext) }) { r ->
             val release = r.getOrNull()?.takeIf { newerVersion(it.version, Updates.mine(this)) } ?: return@background
             updateDot?.visibility = View.VISIBLE
-            if (Updates.offerOnce(this, release.version)) choose(getString(R.string.updates_ready, release.version),
-                listOf(getString(R.string.action_later), getString(R.string.action_install)),
-                getString(R.string.updates_ready_desc)) { if (it == 1) installUpdate(release) }
         }
     }
 
@@ -1097,7 +1094,7 @@ class MainActivity : Screen() {
         }
     }
 
-    private fun pageName(p: Page) = p.type?.let { typeTabName(this, it) } ?: getString(p.words)
+    private fun pageName(p: Page) = p.type?.let { typeTabName(this, it) } ?: bt(p.words)
 
     /** The page's id in Settings › Tabs ([tabsFor]). */
     private val Page.tabId get() = when (this) {
@@ -3522,25 +3519,11 @@ class MainActivity : Screen() {
         return y
     }
 
-    /**
-     * "What's new" once after an update, on whichever profile opens Home first: never on a fresh install, and once per
-     * version. Versions before this one kept no record, so an update is told from an install by the package's dates.
-     */
     private fun whatsNewOnce() {
-        // Alder stopped since the last Home visit: ask once to send the report, before any "What's new".
         if (Crashes.unseen(this)) return choose(bt(R.string.report_crashed_title),
             listOf(getString(R.string.report_send), getString(R.string.report_no)), getString(R.string.report_crashed_desc)) {
             if (it == 0) sendReport()
         }
-        val prefs = getSharedPreferences("app", MODE_PRIVATE)
-        val version = Updates.mine(this)
-        val seen = prefs.getString("seenVersion", null)
-        if (seen == version) return
-        prefs.edit().putString("seenVersion", version).apply()
-        val info = packageManager.getPackageInfo(packageName, 0)
-        if (seen == null && info.firstInstallTime == info.lastUpdateTime) return // installed, not updated
-        if (Handheld.narrow(this)) return // its two panes need the width; Settings › About still opens it
-        whatsNew(version, quiet = true)
     }
 
     /**
@@ -3552,7 +3535,9 @@ class MainActivity : Screen() {
         background({ runCatching { Stremio.config() }.getOrNull() }) { r ->
             if (isFinishing || isDestroyed) return@background
             val cfg = r.getOrNull() ?: return@background
+            val before = Branding.name(this)
             Branding.update(this, cfg.brand) // apply the operator's product name and lines across the app
+            if (Branding.name(this) != before) { recreate(); return@background }
             val a = cfg.announcement ?: return@background
             if (a.rev == seenRev) return@background // already dismissed this revision
             val prefs = getSharedPreferences("app", MODE_PRIVATE)

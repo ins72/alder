@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Stebimos</string>
     <string name="card_progress">_ _ FMT _ 0 _ _% stebėjo</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">Gerai</string>
     <string name="action_cancel">Atšaukti</string>
     <string name="action_try_again">Bandykite dar kartą</string>

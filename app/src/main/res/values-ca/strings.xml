@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Mirat</string>
     <string name="card_progress">%1$d%% mirat</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">D\'acord</string>
     <string name="action_cancel">Cancel·la</string>
     <string name="action_try_again">Torna-ho a provar</string>

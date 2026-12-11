@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Гледах</string>
     <string name="card_progress">%1$d%% гледани</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">ОК</string>
     <string name="action_cancel">Отказ</string>
     <string name="action_try_again">Опитайте отново</string>

@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Kubukiwe</string>
     <string name="card_progress">%1$d%% kubukiwe</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">Yebo</string>
     <string name="action_cancel">Gcina</string>
     <string name="action_try_again">Sebenzisa futhi</string>

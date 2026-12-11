@@ -12,7 +12,7 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.moviefy.app"
+        applicationId = "com.gwynapps.gaminglogo"
         minSdk = 24
         targetSdk = 36
         versionCode = 20504

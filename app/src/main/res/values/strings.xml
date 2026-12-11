@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Watched</string>
     <string name="card_progress">%1$d%% watched</string>
-    <string name="app_name" translatable="false">Moviefy</string>
+    <string name="app_name" translatable="false">Seesaw</string>
 
     <!-- Shared -->
     <string name="action_ok">OK</string>
@@ -27,7 +27,17 @@
     <string name="whats_new_preview">Release preview</string>
     <string name="whats_new_example_player">Example external player</string>
     <string name="whats_new_group">New</string>
+    <plurals name="whats_new_highlights">
+        <item quantity="one">What\'s new · %1$d highlight</item>
+        <item quantity="other">What\'s new · %1$d highlights</item>
+    </plurals>
+    <string name="whats_new_all">All changes (%1$d)</string>
     <string name="whats_new_highlights_short">Highlights</string>
+    <string name="whats_new_back">← Back to highlights</string>
+    <plurals name="whats_new_see_all">
+        <item quantity="one">View %1$d change  →</item>
+        <item quantity="other">View all %1$d changes  →</item>
+    </plurals>
 
     <!-- Home -->
     <string name="tab_home">Home</string>

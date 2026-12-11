@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Obserwowane</string>
     <string name="card_progress">_ _ FMT _ 0 _ _%% oglądane</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">OK</string>
     <string name="action_cancel">Anuluj</string>
     <string name="action_try_again">Spróbuj ponownie</string>

@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Horfði á</string>
     <string name="card_progress">%1$d%% horfði</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">Í lagi</string>
     <string name="action_cancel">Hætta við</string>
     <string name="action_try_again">Reyndu aftur</string>

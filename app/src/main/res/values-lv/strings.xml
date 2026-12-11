@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Novērots</string>
     <string name="card_progress"> FMT 0 % noskatīts</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">Labi</string>
     <string name="action_cancel">Atcelt</string>
     <string name="action_try_again">Mēģiniet vēlreiz</string>

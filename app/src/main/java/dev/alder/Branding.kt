@@ -55,10 +55,10 @@ object Branding {
         }
     }
 
-    /** The operator's product name, or [fallback] (the app's own name) when they have not set one. */
-    fun name(c: Context, fallback: String = c.getString(R.string.app_name)): String {
+    /** The operator's product name, or [fallback] (Seesaw) when they have not set one. */
+    fun name(c: Context, fallback: String = "Seesaw"): String {
         ensure(c)
-        return name?.takeIf { it.isNotBlank() } ?: fallback
+        return name?.takeIf { it.isNotBlank() && it != "Moviefy" && it != "Alder" } ?: fallback
     }
 
     fun tagline(c: Context): String { ensure(c); return tagline.orEmpty() }
@@ -98,27 +98,22 @@ object Branding {
     /** Replaces the hardcoded product words with the operator's name, so strings read "…reach <name>" etc. */
     fun brand(text: String, c: Context): String {
         val name = name(c)
-        if (name == "Stremio" || name == "Alder") {
-            // Still normalise the other word to the shown name, but avoid a pointless double pass when they match.
-            if (name == "Alder") return text.replace("Stremio", name)
-            if (name == "Stremio") return text.replace("Alder", name)
-        }
-        return text.replace("Stremio", name).replace("Alder", name)
+        return Regex("Moviefy|Stremio|Alder").replace(text) { name }
     }
 
     /**
-     * The name the built-in source (Moviebox/House) shows and matches under: the operator's brand, or "Alder" until a
+     * The name the built-in source (Moviebox/House) shows and matches under: the operator's brand, or "Seesaw" until a
      * name is set. Stream titles, add-on manifest names and the `== ` checks that group Moviebox/House streams all use
      * this, so the source is branded without breaking playback (it stays stable between sessions).
      */
     fun sourceName(c: Context? = null): String {
-        val ctx = c ?: app ?: return "Alder"
+        val ctx = c ?: app ?: return "Seesaw"
         return name(ctx)
     }
 }
 
 /**
- * The built-in source's name (operator brand, or "Alder"): what Moviebox/House title their streams and what the player
+ * The built-in source's name (operator brand, or "Seesaw"): what Moviebox/House title their streams and what the player
  * matches them by. One source of truth so the name and the checks can't drift. Pass a Context when handy; otherwise the
  * app context remembered by [Branding.init] is used. See [Branding.sourceName].
  */

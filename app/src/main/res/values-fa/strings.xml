@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Watched</string>
     <string name="card_progress">FMT 0-% مشاهده شده</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">تایید</string>
     <string name="action_cancel">لغو</string>
     <string name="action_try_again">تلاش دوباره</string>

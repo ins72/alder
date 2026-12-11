@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Παρακολουθείται</string>
     <string name="card_progress"> FMT 0 %% παρακολούθηση</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">ΟΚ</string>
     <string name="action_cancel">Ακύρωση</string>
     <string name="action_try_again">Δοκιμάστε ξανά</string>

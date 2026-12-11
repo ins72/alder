@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Xem</string>
     <string name="card_progress">FMT 0 %% đã xem</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">Được rồi</string>
     <string name="action_cancel">Hủy</string>
     <string name="action_try_again">Thử lại</string>

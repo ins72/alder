@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Så</string>
     <string name="card_progress">%1$d%% set</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">OK</string>
     <string name="action_cancel">Annuller</string>
     <string name="action_try_again">Prøv igen</string>

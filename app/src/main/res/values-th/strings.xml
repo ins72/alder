@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">ดูแล้ว</string>
     <string name="card_progress">%1$d%% ดูแล้ว</string>
-    <string name="app_name" translatable="false">Alder</string>
+    <string name="app_name" translatable="false">Seesaw</string>
 
     <!-- Shared -->
     <string name="action_ok">OK</string>

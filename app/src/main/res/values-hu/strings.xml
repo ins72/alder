@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Nézett</string>
     <string name="card_progress">_ _ FMT _ 0 _ _%% nézés</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">Rendben</string>
     <string name="action_cancel">Mégse</string>
     <string name="action_try_again">Próbáld újra</string>

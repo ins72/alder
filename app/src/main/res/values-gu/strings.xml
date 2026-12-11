@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">જોયા</string>
     <string name="card_progress">%1$d%% જોવાયા</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">ઠીક છે</string>
     <string name="action_cancel">રદ કરો</string>
     <string name="action_try_again">ફરીથી પ્રયાસ કરો</string>

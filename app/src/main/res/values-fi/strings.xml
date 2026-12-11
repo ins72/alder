@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Katsottu</string>
     <string name="card_progress">%1$d %% katsottu</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">Selvä.</string>
     <string name="action_cancel">Peruuta</string>
     <string name="action_try_again">Yritä uudelleen</string>

@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Смотреть</string>
     <string name="card_progress"> FMT 0  %% смотреть</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">ОК</string>
     <string name="action_cancel">Отмена</string>
     <string name="action_try_again">Попробуйте снова</string>

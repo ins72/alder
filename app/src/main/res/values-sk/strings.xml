@@ -2,7 +2,7 @@
 <resources>
     <string name="card_watched">Sledované</string>
     <string name="card_progress"> FMT 0 % sledovaných</string>
-    <string name="app_name">Moviefy</string>
+    <string name="app_name">Seesaw</string>
     <string name="action_ok">OK</string>
     <string name="action_cancel">Zrušiť</string>
     <string name="action_try_again">Vyskúšajte znova</string>
