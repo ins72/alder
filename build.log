@@ -1,0 +1,55 @@
+> Task :app:preBuild UP-TO-DATE
+> Task :app:preDebugBuild UP-TO-DATE
+> Task :app:mergeDebugNativeDebugMetadata NO-SOURCE
+> Task :app:downloadTorrentEngine UP-TO-DATE
+> Task :app:generateDebugResources UP-TO-DATE
+> Task :app:packageDebugResources UP-TO-DATE
+> Task :app:processDebugNavigationResources UP-TO-DATE
+> Task :app:parseDebugLocalResources UP-TO-DATE
+> Task :app:generateDebugRFile UP-TO-DATE
+> Task :app:compileDebugKotlin UP-TO-DATE
+> Task :app:javaPreCompileDebug
+> Task :app:changelogAsset UP-TO-DATE
+> Task :app:compileDebugJavaWithJavac NO-SOURCE
+> Task :app:generateDebugAssets UP-TO-DATE
+> Task :app:mergeDebugAssets
+> Task :app:compressDebugAssets
+> Task :app:generateDebugGlobalSynthetics
+> Task :app:processDebugJavaRes
+> Task :app:checkDebugDuplicateClasses
+> Task :app:checkDebugAarMetadata
+> Task :app:mapDebugSourceSetPaths
+> Task :app:mergeLibDexDebug
+> Task :app:compileDebugNavigationResources
+> Task :app:mergeDebugJavaResource
+> Task :app:desugarDebugFileDependencies
+
+> Task :app:mergeDebugResources
+C:\Users\tmonn\AppData\Local\Temp\kilo\alder\Alder-main\app\src\main\res\values-id\strings.xml:429:4: Multiple substitutions specified in non-positional format of string resource string/addons_row_description. Did you mean to add the formatted="false" attribute?
+C:\Users\tmonn\AppData\Local\Temp\kilo\alder\Alder-main\app\src\main\res\values-hu\strings.xml:429:4: Multiple substitutions specified in non-positional format of string resource string/addons_row_description. Did you mean to add the formatted="false" attribute?
+C:\Users\tmonn\AppData\Local\Temp\kilo\alder\Alder-main\app\src\main\res\values-lt\strings.xml:429:4: Multiple substitutions specified in non-positional format of string resource string/addons_row_description. Did you mean to add the formatted="false" attribute?
+C:\Users\tmonn\AppData\Local\Temp\kilo\alder\Alder-main\app\src\main\res\values-fi\strings.xml:429:4: Multiple substitutions specified in non-positional format of string resource string/addons_row_description. Did you mean to add the formatted="false" attribute?
+C:\Users\tmonn\AppData\Local\Temp\kilo\alder\Alder-main\app\src\main\res\values-pl\strings.xml:429:4: Multiple substitutions specified in non-positional format of string resource string/addons_row_description. Did you mean to add the formatted="false" attribute?
+
+> Task :app:mergeExtDexDebug
+> Task :app:createDebugCompatibleScreenManifests
+> Task :app:extractDeepLinksDebug
+> Task :app:processDebugMainManifest
+> Task :app:processDebugManifest
+> Task :app:mergeDebugJniLibFolders
+> Task :app:validateSigningDebug
+> Task :app:writeDebugAppMetadata
+> Task :app:writeDebugSigningConfigVersions
+> Task :app:processDebugManifestForPackage
+> Task :app:mergeDebugNativeLibs
+> Task :app:stripDebugDebugSymbols
+> Task :app:processDebugResources
+> Task :app:dexBuilderDebug
+> Task :app:mergeProjectDexDebug
+> Task :app:packageDebug
+> Task :app:createDebugApkListingFileRedirect
+> Task :app:assembleDebug
+
+BUILD SUCCESSFUL in 1m 50s
+38 actionable tasks: 30 executed, 8 up-to-date
+Consider enabling configuration cache to speed up this build: https://docs.gradle.org/9.4.1/userguide/configuration_cache_enabling.html
