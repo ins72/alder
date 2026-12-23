@@ -1,0 +1,97 @@
+                    GNU GENERAL PUBLIC LICENSE
+                       Version 3, 29 June 2007
+
+ Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+ Everyone is permitted to copy and distribute verbatim copies
+ of this license document, but changing it is not allowed.
+
+                            Preamble
+
+  The GNU General Public License is a free, copyleft license for
+software and other kinds of works.
+
+  The licenses for most software and other practical works are designed
+to take away your freedom to share and change the works.  By contrast,
+the GNU General Public License is intended to guarantee your freedom to
+share and change free software--to make sure the software is free for all
+its users.
+
+  The GNU General Public License commences with these words:
+
+  "This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>."
+
+  There are no additional terms of freedom, not even for your own
+private computer.  Your rights under this license are meant to be
+reciprocity: you may distribute copies of it under the same terms.
+
+  In this license, "Material" refers to all material that is covered
+by this License, including source code, object code, data files,
+documentation, scripts, and any other form.
+
+  "Corresponding Source" is the source code corresponding to the
+Machine Code and in which changes to the Machine Code are made, if
+any.  If the program is a library, "Corresponding Source" includes
+all the library source code it links with, and its interface files.
+
+  "Date" and "Version" mean the date of the license and the version
+number of the license, respectively.
+
+  "You" and "your" refer to any individual or entity that exercises
+rights under this License.  To "convey" a work means to do anything
+with it that, without permission, would make you directly or secondarily
+liable for infringement under applicable copyright law, except for
+running it on a computer or modifying a private copy.  "Propagate" a
+work means to do anything with it that, without permission, would make
+you directly or secondarily liable for infringement under applicable
+copyright law, including for example distributing it, making it
+available to others, or modifying it.
+
+  "Installation Information" for a User Product means any methods,
+procedures, authorization keys, or other information required to
+install and execute the covered work on a User product, or modify a
+covered work of that work, but excluding those information that
+remain necessary to operate the User product (e.g. a requirement
+that a User product must have a particular web browser for a web
+application).  To convey a covered work in a User product by
+providing access to copy from a designated place, there must be an
+option of copying the covered work by physical means on a durable
+medium and installing it there.  If the access to copy from a
+designated place gives users access to the object code, then
+Installation Information must accompany the object code so that the
+work is not merely a component of a larger program installed on a
+user product.
+
+  A "User Product" is either (1) a "consumer product" that, as a
+substantial fraction of its mass, is a product which is sold or
+distributed to members of the general public, and which is designed
+for personal or family use, or (2) a "device" or "apparatus" that
+is primarily intended for use by the general public and is designed
+or marketed primarily for personal or family use.
+
+  The "System Libraries" of an executable work include anything,
+other than the work as a whole, that (a) is included in the normal
+form of packaging a Major Component, but which is not part of that
+Major Component, and (b) serves only to enable use of the work with
+that Major Component, or to implement a Standard Interface for which
+an implementation is available to the public in source code form.
+
+  "Corresponding Source" for a library refers to the library's source
+code and any changes to it, and the Interface Functions, if any, that
+are required to link the library with the work, and any associated
+material.
+
+  If the app can be assembled from a corresponding source, that source
+includes the source code for the app, any associated material, and
+the installation information.  If the app is a library, that source
+includes the library's source code and associated material.
