@@ -180,6 +180,12 @@ class DetailsActivity : Screen() {
         }
         setWindowed(root, heroArt)
 
+        // Pull the operator's branding so direct entry to DetailsActivity refreshes it even when
+        // ProfilesActivity/MainActivity were not visited first.
+        background({ runCatching { Stremio.config() }.getOrNull() }) { r ->
+            r.getOrNull()?.let { Branding.update(this@DetailsActivity, it.brand) }
+        }
+
         // A deliberate swipe up anywhere on the page (never on the description scroll or the buttons) opens
         // episodes / "more below" — a second way in besides the label. The listener only runs when no child
         // consumed the touch, so the description ScrollView and the buttons keep their own gestures.

@@ -136,7 +136,7 @@ object TranslationHelper {
 
     private fun unescapeHtml(s: String): String {
         var r = s.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">")
-            .replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ")
+            .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&nbsp;", " ")
         // Handle numeric entities like &#233; or &#x1F600;
         val entityRegex = Regex("&#(\\d+);|&#x([0-9a-fA-F]+);")
         r = entityRegex.replace(r) { m ->
